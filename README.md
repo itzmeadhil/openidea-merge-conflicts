@@ -1,0 +1,45 @@
+# Merge Conflicts for OpenIDEA
+
+VS Code-style inline merge conflict resolution.
+
+- **Code lenses** above every `<<<<<<<` line: *Accept Current Change*, *Accept Incoming Change*,
+  *Accept Both Changes*, *Compare Changes*.
+- **Tinted blocks**: current side green, incoming side blue, common ancestor (diff3) grey, with
+  `(Current Change)` / `(Incoming Change)` labels on the marker lines.
+- **Commands** (Find Action, bindable in the keymap), acting on the conflict at the caret:
+  Accept Current / Incoming / Both, Compare, Accept All Current / Incoming / Both,
+  Next / Previous Conflict.
+
+Works in any language and any file with Git conflict markers, two-way or diff3
+(`merge.conflictStyle = diff3` / `zdiff3`). It complements OpenIDEA's built-in
+**Git › Resolve Conflicts…** three-way merge editor.
+
+## Capabilities
+
+| Capability     | Why                                                                 |
+| -------------- | ------------------------------------------------------------------- |
+| `project.read` | Paint the current / incoming tints (editor decorations).            |
+| `editor.read`  | Read the focused editor's text and caret to find the conflict.      |
+| `editor.write` | Replace a conflict block with the side(s) you accept.               |
+
+No network, process or file-system access.
+
+## Develop
+
+Rust with the `wasm32-wasip2` target. The SDK is pinned to the IDE release in `Cargo.toml`.
+
+```sh
+cargo test                     # parser and commands, against the SDK's mock host
+openidea-plugin build          # → dist/plugin.wasm, validated like an install
+openidea-plugin link           # load this folder in the IDE, then Settings › Plugins › Reload
+```
+
+Install the tool with
+`cargo install --locked --git https://github.com/l0ng-ai/openidea --tag v0.1.60 ide-host --bin openidea-plugin`.
+
+## Layout
+
+- `src/conflict.rs`: finds conflict blocks and computes each resolution's edit (pure, no host calls).
+- `src/lib.rs`: the code-lens provider (which also repaints the tints) and the commands.
+- `plugin.toml`: commands, the `code-lenses` provider for all languages, capabilities
+  (`project.read` for decorations, `editor.read`/`editor.write` for the edits).

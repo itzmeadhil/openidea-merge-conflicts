@@ -1,0 +1,65 @@
+id = "itzmeadhil.merge-conflicts"
+name = "Merge Conflicts"
+version = "0.1.0"
+description = "VS Code-style inline merge conflict resolution: Accept Current / Incoming / Both and Compare actions above every conflict, tinted current and incoming blocks, and conflict navigation."
+authors = ["itzme-adhil"]
+license = "MIT"
+homepage = "https://github.com/itzmeadhil/openidea-merge-conflicts"
+categories = ["vcs"]
+icon = "icon.svg"
+# Styled decorations need API 1.17; code lenses 1.4; the diff viewer 1.7.
+engines.openidea = "^1.17"
+wasm = "dist/plugin.wasm"
+
+[capabilities]
+required = ["project.read", "editor.read", "editor.write"]
+
+# The code lenses run for every language: conflict markers can appear in any file.
+[[contributes.providers]]
+kinds = ["code-lenses"]
+languages = ["*"]
+
+[[contributes.commands]]
+id = "accept-current"
+title = "Merge Conflict: Accept Current"
+category = "Merge Conflicts"
+
+[[contributes.commands]]
+id = "accept-incoming"
+title = "Merge Conflict: Accept Incoming"
+category = "Merge Conflicts"
+
+[[contributes.commands]]
+id = "accept-both"
+title = "Merge Conflict: Accept Both"
+category = "Merge Conflicts"
+
+[[contributes.commands]]
+id = "compare"
+title = "Merge Conflict: Compare Current Conflict"
+category = "Merge Conflicts"
+
+[[contributes.commands]]
+id = "accept-all-current"
+title = "Merge Conflict: Accept All Current"
+category = "Merge Conflicts"
+
+[[contributes.commands]]
+id = "accept-all-incoming"
+title = "Merge Conflict: Accept All Incoming"
+category = "Merge Conflicts"
+
+[[contributes.commands]]
+id = "accept-all-both"
+title = "Merge Conflict: Accept All Both"
+category = "Merge Conflicts"
+
+[[contributes.commands]]
+id = "next-conflict"
+title = "Merge Conflict: Next Conflict"
+category = "Merge Conflicts"
+
+[[contributes.commands]]
+id = "previous-conflict"
+title = "Merge Conflict: Previous Conflict"
+category = "Merge Conflicts"
