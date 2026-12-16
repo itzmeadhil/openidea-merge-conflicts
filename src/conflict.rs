@@ -35,6 +35,17 @@ impl Text {
         &self.text[self.starts[from as usize]..self.starts[to as usize]]
     }
 
+    /// Lines `from..` to the end of the text; empty past the last line.
+    pub fn rest(&self, from: u32) -> &str {
+        self.starts.get(from as usize).map_or("", |&start| &self.text[start..])
+    }
+
+    /// The whole text, for replacing it in one edit.
+    pub fn full_range(&self) -> Range {
+        let last = self.line_count() - 1;
+        Range { start: Position { line: 0, character: 0 }, end: self.line_range(last).end }
+    }
+
     /// Line `i`, without its line ending.
     pub fn line_range(&self, i: u32) -> Range {
         self.block_range(i, i + 1)

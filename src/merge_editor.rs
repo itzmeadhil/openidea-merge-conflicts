@@ -1,0 +1,307 @@
+//! The merge editor: a web tab per conflicted file, keyed by its absolute path, with
+//! Incoming on the left, Current on the right and the editable Result below.
+//!
+//! The page (`web/index.html`) asks for the file with `ready`, gets it as segments
+//! (common text and conflict blocks) and sends the merged text back with `complete`.
+//! The plugin keeps no state: everything is derived from the key and the open document.
+
+use openidea_plugin::views::WebTab;
+use openidea_plugin::{ContentDiff, Error, NotificationLevel, Project, TextEdit, host};
+use serde::{Deserialize, Serialize};
+
+use crate::conflict::{self, Text};
+
+/// The `[[contributes.webTabs]]` id.
+pub const TAB: &str = "merge-editor";
+
+/// A run of the file: text both sides agree on, or a conflict block.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Segment {
+    Text {
+        text: String,
+    },
+    Conflict {
+        current: String,
+        incoming: String,
+        base: Option<String>,
+        current_label: String,
+        incoming_label: String,
+    },
+}
+
+/// What the page sends.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase")]
+enum Request {
+    Ready,
+    Complete { version: u64, text: String },
+    /// Two texts in the IDE's diff viewer (Compare With Base, Incoming ↔ Current).
+    #[serde(rename_all = "camelCase")]
+    Compare { left: String, right: String, left_label: String, right_label: String, title: String },
+    /// Leave the merge editor for the file's text editor (VS Code's Open File).
+    OpenText,
+}
+
+/// What the plugin sends to the page.
+#[derive(Serialize)]
+#[serde(tag = "op", rename_all = "camelCase")]
+enum Reply<'a> {
+    Load { name: &'a str, version: u64, segments: Vec<Segment> },
+    Error { message: String },
+}
+
+/// Splits a text into common runs and conflict blocks. Marker lines are dropped, so
+/// joining the runs with a choice per block gives the same text as resolving in place.
+pub fn segments(text: &Text) -> Vec<Segment> {
+    let mut out = Vec::new();
+    let common = |out: &mut Vec<Segment>, s: &str| {
+        if !s.is_empty() {
+            out.push(Segment::Text { text: s.to_owned() });
+        }
+    };
+    let mut next = 0;
+    for c in conflict::parse(text) {
+        common(&mut out, text.lines(next, c.start));
+        out.push(Segment::Conflict {
+            current: c.current(text).to_owned(),
+            incoming: c.incoming(text).to_owned(),
+            base: c.base.map(|b| text.lines(b + 1, c.separator).to_owned()),
+            current_label: c.current_label.clone(),
+            incoming_label: c.incoming_label.clone(),
+        });
+        next = c.end + 1;
+    }
+    common(&mut out, text.rest(next));
+    out
+}
+
+pub fn file_name(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+/// Opens (or focuses) the merge editor of `path`, an absolute path, and sends it the file.
+pub fn open(path: &str) -> Result<(), Error> {
+    let mut tab = WebTab::new(TAB, path, format!("Merging: {}", file_name(path)));
+    tab.icon = Some("web/merge.svg".into());
+    tab.params = Some(serde_json::json!({ "path": path }).to_string());
+    host::open_web_tab(&tab)?;
+    // An already open page doesn't send `ready` again; a new one ignores this until it loads.
+    let _ = load(path);
+    Ok(())
+}
+
+/// Handles a message from the page of `path`. Failures are shown in the page.
+pub fn handle(path: &str, message: &str) -> Result<(), Error> {
+    let result = match serde_json::from_str::<Request>(message) {
+        Ok(Request::Ready) => load(path),
+        Ok(Request::Complete { version, text }) => complete(path, version, &text),
+        Ok(Request::Compare { left, right, left_label, right_label, title }) => {
+            let diff = ContentDiff { left, right, left_label: Some(left_label), right_label: Some(right_label), title: Some(title) };
+            host::open_diff(&diff, Some(file_name(path)))
+        }
+        Ok(Request::OpenText) => host::open_editor(path, None).and_then(|()| host::close_web_tab(TAB, path)),
+        Err(e) => Err(Error::Invalid(format!("bad message from the merge editor: {e}"))),
+    };
+    if let Err(e) = &result {
+        post(path, &Reply::Error { message: message_of(e) });
+    }
+    result
+}
+
+fn post(path: &str, reply: &Reply) {
+    let text = serde_json::to_string(reply).expect("replies serialize");
+    if let Err(e) = host::post_tab_message(TAB, path, &text) {
+        host::log(openidea_plugin::LogLevel::Warn, &format!("merge editor {path}: {e:?}"));
+    }
+}
+
+fn message_of(e: &Error) -> String {
+    match e {
+        Error::Stale => "The file changed in the editor since the merge editor loaded it. Reload to merge the current text.".into(),
+        other => other.to_string(),
+    }
+}
+
+/// The project holding `path` and the path relative to its root.
+fn project_file(path: &str) -> Result<(Project, String), Error> {
+    let project = host::project_of(path).ok_or("The file is not in an open project")?;
+    let root = project.root()?;
+    let relative = path
+        .strip_prefix(root.trim_end_matches(['/', '\\']))
+        .and_then(|rest| rest.strip_prefix(['/', '\\']))
+        .ok_or("The file is not in an open project")?
+        .to_owned();
+    Ok((project, relative))
+}
+
+/// The open document of `path`, opening it in the text editor when it isn't.
+fn document(project: &Project, path: &str, relative: &str) -> Result<openidea_plugin::Document, Error> {
+    project.document(relative).or_else(|_| {
+        host::open_editor(path, None)?;
+        project.document(relative)
+    })
+}
+
+fn load(path: &str) -> Result<(), Error> {
+    let (project, relative) = project_file(path)?;
+    let doc = document(&project, path, &relative)?;
+    let segments = segments(&Text::new(doc.text));
+    post(path, &Reply::Load { name: file_name(path), version: doc.version, segments });
+    Ok(())
+}
+
+/// Writes the merged text into the document, if it is still the version the page merged.
+fn complete(path: &str, version: u64, merged: &str) -> Result<(), Error> {
+    let (project, relative) = project_file(path)?;
+    let doc = document(&project, path, &relative)?;
+    if doc.version != version {
+        return Err(Error::Stale);
+    }
+    let range = Text::new(doc.text).full_range();
+    project.apply_document_edits(&relative, version, &[TextEdit { range, text: merged.to_owned() }])?;
+    host::notify(
+        NotificationLevel::Info,
+        "Merge Conflicts",
+        &format!("Merged {}. Save it, then mark it resolved in the Commit window.", file_name(path)),
+    );
+    host::close_web_tab(TAB, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openidea_plugin::mock::MockHost;
+
+    const FILE: &str = "/project/src/a.ts";
+    const TEXT: &str = "a\n<<<<<<< HEAD\nmine\n||||||| base\nold\n=======\ntheirs\n>>>>>>> feature\nz\n";
+
+    fn conflict(current: &str, incoming: &str, base: Option<&str>) -> Segment {
+        Segment::Conflict {
+            current: current.into(),
+            incoming: incoming.into(),
+            base: base.map(Into::into),
+            current_label: "HEAD".into(),
+            incoming_label: "feature".into(),
+        }
+    }
+
+    fn last_reply(host: &MockHost) -> serde_json::Value {
+        let (tab, key, text) = host.tab_messages().pop().expect("a reply");
+        assert_eq!((tab.as_str(), key.as_str()), (TAB, FILE));
+        serde_json::from_str(&text).unwrap()
+    }
+
+    #[test]
+    fn splits_a_file_into_common_runs_and_blocks() {
+        let s = segments(&Text::new(TEXT.into()));
+        assert_eq!(
+            s,
+            vec![
+                Segment::Text { text: "a\n".into() },
+                conflict("mine\n", "theirs\n", Some("old\n")),
+                Segment::Text { text: "z\n".into() },
+            ]
+        );
+    }
+
+    #[test]
+    fn leaves_out_empty_runs_at_the_edges() {
+        let s = segments(&Text::new("<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> feature".into()));
+        assert_eq!(s, vec![conflict("mine\n", "theirs\n", None)]);
+        assert_eq!(segments(&Text::new("plain\n".into())), vec![Segment::Text { text: "plain\n".into() }]);
+    }
+
+    #[test]
+    fn serializes_segments_for_the_page() {
+        let json = serde_json::to_value(conflict("m\n", "t\n", None)).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "kind": "conflict", "current": "m\n", "incoming": "t\n", "base": null,
+                "currentLabel": "HEAD", "incomingLabel": "feature"
+            })
+        );
+    }
+
+    #[test]
+    fn opens_one_tab_per_file_and_sends_it_the_file() {
+        let host = MockHost::install();
+        host.open_editor(FILE, "typescript", TEXT, &[]);
+        open(FILE).unwrap();
+        let tab = &host.web_tabs()[&(TAB.to_owned(), FILE.to_owned())];
+        assert_eq!(tab.title, "Merging: a.ts");
+        let reply = last_reply(&host);
+        assert_eq!(reply["op"], "load");
+        assert_eq!(reply["name"], "a.ts");
+        assert_eq!(reply["version"], 1);
+        assert_eq!(reply["segments"].as_array().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn answers_ready_with_the_current_text() {
+        let host = MockHost::install();
+        host.open_editor(FILE, "typescript", TEXT, &[]);
+        handle(FILE, r#"{"op":"ready"}"#).unwrap();
+        assert_eq!(last_reply(&host)["op"], "load");
+    }
+
+    #[test]
+    fn complete_writes_the_merge_and_closes_the_tab() {
+        let host = MockHost::install();
+        host.open_editor(FILE, "typescript", TEXT, &[]);
+        open(FILE).unwrap();
+        handle(FILE, r#"{"op":"complete","version":1,"text":"a\ntheirs\nmine\nz\n"}"#).unwrap();
+        assert_eq!(host.editor_text(), "a\ntheirs\nmine\nz\n");
+        assert!(host.web_tabs().is_empty());
+        assert!(host.notifications().last().unwrap().body.starts_with("Merged a.ts."));
+    }
+
+    #[test]
+    fn complete_refuses_a_text_that_changed_meanwhile() {
+        let host = MockHost::install();
+        host.open_editor(FILE, "typescript", TEXT, &[]);
+        host.type_in_editor("x");
+        let err = handle(FILE, r#"{"op":"complete","version":1,"text":"merged\n"}"#).unwrap_err();
+        assert_eq!(err, Error::Stale);
+        assert!(host.editor_text().contains("<<<<<<<"));
+        let reply = last_reply(&host);
+        assert_eq!(reply["op"], "error");
+        assert!(reply["message"].as_str().unwrap().contains("Reload"));
+    }
+
+    #[test]
+    fn compares_two_texts_in_the_diff_viewer() {
+        let host = MockHost::install();
+        host.open_editor(FILE, "typescript", TEXT, &[]);
+        let message = serde_json::json!({
+            "op": "compare", "left": "old\n", "right": "theirs\n",
+            "leftLabel": "Base", "rightLabel": "Incoming", "title": "a.ts: Base ↔ Incoming"
+        });
+        handle(FILE, &message.to_string()).unwrap();
+        let (diff, name) = host.opened_diffs().pop().unwrap();
+        assert_eq!((diff.left.as_deref(), diff.right.as_deref()), (Some("old\n"), Some("theirs\n")));
+        assert_eq!(diff.left_label.as_deref(), Some("Base"));
+        assert_eq!(name.as_deref(), Some("a.ts"));
+    }
+
+    #[test]
+    fn open_text_switches_to_the_text_editor() {
+        let host = MockHost::install();
+        host.open_editor(FILE, "typescript", TEXT, &[]);
+        host.add_file("src/a.ts", TEXT);
+        open(FILE).unwrap();
+        handle(FILE, r#"{"op":"openText"}"#).unwrap();
+        assert!(host.web_tabs().is_empty());
+    }
+
+    #[test]
+    fn reports_bad_messages_and_files_outside_the_project() {
+        let host = MockHost::install();
+        host.open_editor(FILE, "typescript", TEXT, &[]);
+        assert!(handle(FILE, "nonsense").is_err());
+        assert_eq!(last_reply(&host)["op"], "error");
+        assert!(handle("/elsewhere/b.ts", r#"{"op":"ready"}"#).is_err());
+        assert!(project_file("/project2/a.ts").is_err());
+    }
+}

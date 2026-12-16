@@ -4,11 +4,13 @@
 //! the same call returns the Accept / Compare lenses and repaints the conflict tints.
 
 mod conflict;
+mod merge_editor;
 
 use std::collections::HashMap;
 
 use conflict::{Choice, Conflict, Text};
 use openidea_plugin::language_features::{CodeLens, Document, LanguageFeatures};
+use openidea_plugin::views::{View, ViewEvent, Viewport, Views};
 use openidea_plugin::{
     ContentDiff, DecorationColors, Error, Invocation, LogLevel, Plugin, Position, Range, StyledDecoration, TextEditor,
     host, register_plugin,
@@ -75,10 +77,11 @@ impl Plugin for Main {
             "accept-all-current" => self.apply(&editor, doc.version, &all(Choice::Current))?,
             "accept-all-incoming" => self.apply(&editor, doc.version, &all(Choice::Incoming))?,
             "accept-all-both" => self.apply(&editor, doc.version, &all(Choice::Both))?,
+            "open-merge-editor" => merge_editor::open(&editor.path())?,
             "compare" => {
                 let c = target(&conflicts, arg, caret)?;
                 let path = editor.path();
-                let name = path.rsplit(['/', '\\']).next().unwrap_or(&path);
+                let name = merge_editor::file_name(&path);
                 let diff = ContentDiff {
                     left: c.current(&text).to_owned(),
                     right: c.incoming(&text).to_owned(),
@@ -111,6 +114,12 @@ impl LanguageFeatures for Main {
         let text = Text::new(doc.text.clone());
         let conflicts = conflict::parse(&text);
         self.paint(&doc.path, &text, &conflicts);
+        let merge_editor_lens = conflicts.first().map(|c| CodeLens {
+            range: text.line_range(c.start),
+            title: "Resolve in Merge Editor".into(),
+            command: "open-merge-editor".into(),
+            argument: None,
+        });
         conflicts
             .iter()
             .flat_map(|c| {
@@ -129,11 +138,26 @@ impl LanguageFeatures for Main {
                     argument: argument.clone(),
                 })
             })
+            .chain(merge_editor_lens)
             .collect()
     }
 }
 
-register_plugin!(Main, language_features);
+/// The merge editor's web tabs: their pages talk to the plugin through tab messages.
+impl Views for Main {
+    fn render(&mut self, _view: &str, _viewport: Option<Viewport>, _ctx: &Invocation) -> Result<View, Error> {
+        Ok(View::message(""))
+    }
+
+    fn handle(&mut self, view: &str, event: ViewEvent, _ctx: &Invocation) -> Result<(), Error> {
+        match event.tab_message() {
+            Some(message) if view == merge_editor::TAB => merge_editor::handle(&message.key, &message.text),
+            _ => Ok(()),
+        }
+    }
+}
+
+register_plugin!(Main, language_features, views);
 
 fn choice_of(id: &str) -> Choice {
     match id {
@@ -205,7 +229,9 @@ mod tests {
     fn offers_four_lenses_per_conflict_on_its_start_line() {
         let _host = MockHost::install();
         let lenses = Main::default().code_lenses(&doc(TWO));
-        assert_eq!(lenses.len(), 8);
+        assert_eq!(lenses.len(), 9);
+        assert_eq!(lenses[8].command, "open-merge-editor");
+        assert_eq!(lenses[8].range.start.line, 1);
         assert_eq!(lenses[0].title, "Accept Current Change");
         assert_eq!(lenses[3].command, "compare");
         assert_eq!(lenses[0].range.start.line, 1);

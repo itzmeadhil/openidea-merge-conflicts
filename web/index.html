@@ -1,0 +1,570 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Merge Editor</title>
+<style>
+  :root {
+    --incoming: rgba(64, 166, 255, 0.16);
+    --incoming-strong: rgba(64, 166, 255, 0.6);
+    --current: rgba(64, 200, 174, 0.16);
+    --current-strong: rgba(64, 200, 174, 0.6);
+    --base: rgba(128, 128, 128, 0.14);
+    --base-strong: rgba(128, 128, 128, 0.55);
+    --unresolved: rgba(255, 170, 60, 0.18);
+    --unresolved-strong: rgba(255, 170, 60, 0.75);
+    --mono: var(--openidea-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+    --gutter: 3.2em;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    background: var(--openidea-bg);
+    color: var(--openidea-fg);
+    font: var(--openidea-font-size, 13px) var(--openidea-font-ui, system-ui, sans-serif);
+  }
+  button {
+    height: var(--openidea-h-button, 26px);
+    padding: 0 10px;
+    border: 1px solid var(--openidea-border-button, var(--openidea-border));
+    border-radius: var(--openidea-radius-control, 4px);
+    background: var(--openidea-bg-button, transparent);
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  button:hover { background: var(--openidea-bg-toolbar-hover, var(--openidea-bg-hover)); }
+  button.primary {
+    background: var(--openidea-bg-button-primary, var(--openidea-accent));
+    color: var(--openidea-fg-button-primary, var(--openidea-fg-on-accent));
+    border-color: transparent;
+  }
+  button.primary:hover { background: var(--openidea-bg-button-primary-hover, var(--openidea-accent)); }
+  button:disabled { opacity: 0.5; cursor: default; }
+  button.on { background: var(--openidea-bg-selected, var(--openidea-bg-hover)); }
+  button.link {
+    height: auto; padding: 0; border: 0; background: none;
+    color: var(--openidea-link, var(--openidea-accent));
+  }
+  button.link:hover { background: none; text-decoration: underline; }
+
+  /* Toolbar and banner */
+  .toolbar { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--openidea-border); }
+  .toolbar .title { font-weight: 600; color: var(--openidea-fg-strong); }
+  .toolbar .status { margin-right: auto; padding-left: 8px; color: var(--openidea-warning); }
+  .toolbar .status.done { color: var(--openidea-success); }
+  .menu { position: relative; }
+  .menu-items {
+    display: none; position: absolute; right: 0; top: calc(100% + 4px); z-index: 10;
+    min-width: 230px; padding: 4px;
+    background: var(--openidea-bg-elevated, var(--openidea-bg));
+    border: 1px solid var(--openidea-border); border-radius: 6px;
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+  }
+  .menu.open .menu-items { display: block; }
+  .menu-items button { display: block; width: 100%; text-align: left; border: 0; background: none; }
+  .menu-items button:hover { background: var(--openidea-bg-hover); }
+  .menu-items hr { border: 0; border-top: 1px solid var(--openidea-border); margin: 4px 0; }
+  .banner { display: none; padding: 6px 10px; gap: 8px; align-items: center; border-bottom: 1px solid var(--openidea-border); }
+  .banner.show { display: flex; }
+  .banner.error { background: color-mix(in srgb, var(--openidea-danger) 14%, transparent); }
+  .banner.warn { background: color-mix(in srgb, var(--openidea-warning) 14%, transparent); }
+  .banner span { margin-right: auto; }
+
+  /* Layouts: mixed = inputs above the result; columns = inputs beside the result. */
+  main { display: grid; min-height: 0; min-width: 0; }
+  body.mixed main { grid-template-rows: minmax(0, 1fr) 6px minmax(0, var(--result-size, 42%)); }
+  body.columns main { grid-template-columns: minmax(0, 1fr) 6px minmax(0, var(--result-size, 34%)); }
+  .splitter { background: var(--openidea-border); opacity: 0.6; }
+  .splitter:hover { opacity: 1; }
+  body.mixed .splitter { cursor: row-resize; }
+  body.columns .splitter { cursor: col-resize; }
+  .inputs { display: grid; grid-template-columns: 1fr 1fr; min-height: 0; min-width: 0; }
+  body.with-base .inputs { grid-template-columns: 1fr 1fr 1fr; }
+  body:not(.with-base) #base-pane { display: none; }
+  .pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+  .inputs .pane + .pane { border-left: 1px solid var(--openidea-border); }
+  .pane-header {
+    display: flex; align-items: center; gap: 6px; min-height: 28px;
+    padding: 3px 10px;
+    border-bottom: 1px solid var(--openidea-border);
+    color: var(--openidea-fg-muted);
+    white-space: nowrap; overflow: hidden;
+  }
+  .pane-header b { color: var(--openidea-fg-strong); font-weight: 600; }
+  .pane-header .label { overflow: hidden; text-overflow: ellipsis; }
+  .pane-header .spacer { margin-left: auto; }
+  .pane-header .swatch { width: 10px; height: 10px; border-radius: 2px; flex: none; }
+  .pane-body { overflow: auto; min-height: 0; flex: 1; padding: 4px 0 40px; }
+
+  /* Input panes: one row per line, numbered */
+  .line {
+    display: grid; grid-template-columns: var(--gutter) 1fr;
+    font: var(--openidea-font-size, 13px)/1.5 var(--mono);
+    white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4;
+  }
+  .line::before {
+    content: attr(data-n);
+    padding-right: 10px; text-align: right;
+    color: var(--openidea-fg-muted); opacity: 0.6;
+    user-select: none;
+  }
+  .common .line { color: var(--openidea-fg-muted); }
+  .block { border-left: 3px solid transparent; }
+  .block.incoming { background: var(--incoming); border-left-color: var(--incoming-strong); }
+  .block.current { background: var(--current); border-left-color: var(--current-strong); }
+  .block.base { background: var(--base); border-left-color: var(--base-strong); }
+  .block.handled { filter: saturate(0.55); }
+  .block.ignored .line { text-decoration: line-through; opacity: 0.6; }
+  .actions {
+    display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+    padding: 2px 8px 2px calc(var(--gutter) - 4px);
+    font: 12px var(--openidea-font-ui, system-ui, sans-serif);
+    user-select: none;
+  }
+  .actions label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+  .actions .note { color: var(--openidea-fg-muted); }
+  .empty { padding-left: calc(var(--gutter) + 0px); font: italic 12px/1.8 var(--openidea-font-ui, system-ui, sans-serif); color: var(--openidea-fg-muted); }
+  .flash { animation: flash 0.9s ease-out; }
+  @keyframes flash { from { outline: 2px solid var(--openidea-focus-ring, var(--openidea-accent)); } to { outline: 2px solid transparent; } }
+
+  /* Result pane */
+  .result textarea {
+    display: block; width: 100%;
+    margin: 0; padding: 0 10px;
+    border: 0; border-left: 3px solid transparent;
+    background: transparent; color: var(--openidea-fg);
+    font: var(--openidea-font-size, 13px)/1.5 var(--mono);
+    white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4;
+    resize: none; overflow: hidden; outline: none;
+  }
+  .result textarea:focus { background: var(--openidea-bg-hover); }
+  .conflict-label {
+    display: flex; gap: 10px; align-items: center;
+    padding: 2px 10px;
+    font: 11px var(--openidea-font-ui, system-ui, sans-serif);
+    color: var(--openidea-fg-muted);
+  }
+  .conflict textarea { border-left-color: var(--current-strong); }
+  .conflict.unresolved textarea { background: var(--unresolved); border-left-color: var(--unresolved-strong); min-height: 1.5em; }
+  .conflict.unresolved .conflict-label > span { color: var(--openidea-warning); }
+  .loading { padding: 20px; color: var(--openidea-fg-muted); }
+</style>
+</head>
+<body class="mixed">
+  <header>
+    <div class="toolbar">
+      <span class="title" id="title">Merge Editor</span>
+      <span class="status" id="status" title="Go to the next unhandled conflict" role="button"></span>
+      <button id="prev" title="Previous conflict (Alt+↑)">◀</button>
+      <button id="next" title="Next conflict (Alt+↓)">▶</button>
+      <button id="all-incoming">Accept All Incoming</button>
+      <button id="all-current">Accept All Current</button>
+      <button id="toggle-base" title="Show the common ancestor (diff3 conflict markers)">Show Base</button>
+      <div class="menu" id="menu">
+        <button id="menu-button" title="More actions">More ▾</button>
+        <div class="menu-items">
+          <button id="layout">Column Layout</button>
+          <hr>
+          <button id="compare-inputs">Compare Incoming ↔ Current</button>
+          <button id="compare-incoming-base">Compare Incoming With Base</button>
+          <button id="compare-current-base">Compare Current With Base</button>
+          <hr>
+          <button id="reset">Reset Result</button>
+          <button id="reload">Reload File</button>
+          <button id="open-text">Open File (Text Editor)</button>
+        </div>
+      </div>
+      <button id="complete" class="primary">Complete Merge</button>
+    </div>
+    <div class="banner" id="banner"><span id="banner-text"></span><button id="banner-action" hidden></button><button id="banner-close">Dismiss</button></div>
+  </header>
+  <main>
+    <div class="inputs">
+      <div class="pane">
+        <div class="pane-header"><span class="swatch" style="background: var(--incoming-strong)"></span><b>Incoming</b><span class="label" id="incoming-label"></span><span class="spacer"></span><button class="link base-only" id="incoming-vs-base">Compare With Base</button></div>
+        <div class="pane-body" id="incoming"><div class="loading">Loading…</div></div>
+      </div>
+      <div class="pane" id="base-pane">
+        <div class="pane-header"><span class="swatch" style="background: var(--base-strong)"></span><b>Base</b><span class="label">· common ancestor</span></div>
+        <div class="pane-body" id="base"></div>
+      </div>
+      <div class="pane">
+        <div class="pane-header"><span class="swatch" style="background: var(--current-strong)"></span><b>Current</b><span class="label" id="current-label"></span><span class="spacer"></span><button class="link base-only" id="current-vs-base">Compare With Base</button></div>
+        <div class="pane-body" id="current"><div class="loading">Loading…</div></div>
+      </div>
+    </div>
+    <div class="splitter" id="splitter" title="Drag to resize"></div>
+    <div class="pane result">
+      <div class="pane-header"><b>Result</b><span class="label" id="result-label"></span></div>
+      <div class="pane-body" id="result"></div>
+    </div>
+  </main>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const send = (message) => openidea.postMessage(JSON.stringify(message));
+const SIDES = ["incoming", "current"];
+const NAME = { incoming: "Incoming", current: "Current" };
+
+/** The file as loaded: { name, version, eol, segments }. A conflict segment also holds the
+ *  user's choice: `order` (accepted sides, in result order), `ignored` (handled without
+ *  taking a side) and `manual` (text typed into the result, which replaces the rest). */
+let file = null;
+let loaded = null; // the load message, for Reset Result
+let focused = -1;  // the conflict the navigation is on
+let confirmIncomplete = false;
+
+const conflicts = () => file.segments.filter((s) => s.kind === "conflict");
+const hasBase = () => conflicts().some((c) => c.base !== null);
+const handled = (c) => c.manual !== null || c.order.length > 0 || c.ignored;
+/** Unhandled and ignored conflicts keep the common ancestor (nothing without diff3 markers). */
+const resultOf = (c) => c.manual ?? (c.order.length ? c.order.map((side) => c[side]).join("") : (c.base ?? ""));
+/** One whole version of the file: every conflict taken from `pick`. */
+const version = (pick) => file.segments.map((s) => (s.kind === "text" ? s.text : pick(s) ?? "")).join("");
+
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") node.className = v;
+    else if (k === "text") node.textContent = v;
+    else node.setAttribute(k, v);
+  }
+  node.append(...children);
+  return node;
+}
+
+const linesOf = (t) => (t === "" ? [] : (t.endsWith("\n") ? t.slice(0, -1) : t).split("\n"));
+/** Textareas show a text without its final line break; it comes back on read. */
+const shown = (s) => (s.endsWith("\n") ? s.slice(0, -1) : s);
+const readBack = (value, like) => (value === "" ? "" : value + (like === "" || like.endsWith("\n") ? "\n" : ""));
+
+// --- loading and rendering ---------------------------------------------------------
+
+function load(message) {
+  loaded = message;
+  const crlf = message.segments.some((s) => [s.text, s.current, s.incoming, s.base].some((t) => t && t.includes("\r\n")));
+  const lf = (t) => (t == null ? null : t.replace(/\r\n/g, "\n"));
+  let number = 0;
+  file = {
+    name: message.name,
+    version: message.version,
+    eol: crlf ? "\r\n" : "\n",
+    segments: message.segments.map((s) =>
+      s.kind === "text"
+        ? { kind: "text", text: lf(s.text) }
+        : { ...s, current: lf(s.current), incoming: lf(s.incoming), base: lf(s.base),
+            number: number++, order: [], ignored: false, manual: null, ui: {} }),
+  };
+  focused = -1;
+  confirmIncomplete = false;
+  hideBanner();
+  $("title").textContent = file.name;
+  const first = conflicts()[0];
+  $("incoming-label").textContent = first?.incomingLabel ? `· ${first.incomingLabel}` : "";
+  $("current-label").textContent = first?.currentLabel ? `· ${first.currentLabel}` : "";
+  $("result-label").textContent = `· ${file.name}`;
+  const base = hasBase();
+  $("toggle-base").disabled = !base;
+  $("toggle-base").title = base ? "Show the common ancestor" : "No base: the conflict markers have no ||||||| section (set merge.conflictStyle to diff3 or zdiff3)";
+  for (const id of ["compare-incoming-base", "compare-current-base"]) $(id).disabled = !base;
+  document.querySelectorAll(".base-only").forEach((b) => (b.hidden = !base));
+  if (!base) document.body.classList.remove("with-base");
+  render();
+}
+
+function render() {
+  for (const pane of ["incoming", "base", "current"]) renderInput(pane);
+  renderResult();
+  align();
+  update();
+}
+
+/** An input pane: the whole file as that side has it, line-numbered. */
+function renderInput(pane) {
+  const body = $(pane);
+  body.replaceChildren();
+  let n = 1;
+  const lines = (text) => linesOf(text).map((t) => el("div", { class: "line", "data-n": n++, text: t || " " }));
+  for (const s of file.segments) {
+    if (s.kind === "text") {
+      body.append(el("div", { class: "common" }, ...lines(s.text)));
+      continue;
+    }
+    const block = el("div", { class: `block ${pane}`, "data-conflict": s.number });
+    if (pane !== "base") block.append(actions(s, pane));
+    const text = pane === "base" ? s.base : s[pane];
+    if (text === null) block.append(el("div", { class: "empty", text: "(no base for this conflict)" }));
+    else if (text === "") block.append(el("div", { class: "empty", text: "(nothing on this side)" }));
+    else block.append(...lines(text));
+    s.ui[pane] = block;
+    body.append(block);
+  }
+}
+
+/** Accept / combination / ignore controls above a conflict in an input pane. */
+function actions(c, side) {
+  const other = side === "incoming" ? "current" : "incoming";
+  const box = el("input", { type: "checkbox" });
+  box.addEventListener("change", () => setOrder(c, [...c.order.filter((s) => s !== side), ...(box.checked ? [side] : [])]));
+  c.ui[`${side}Box`] = box;
+  const row = el("div", { class: "actions" }, el("label", {}, box, `Accept ${NAME[side]}`));
+  if (c[side] !== "" && c[other] !== "") {
+    const combine = el("button", { class: "link", type: "button", text: `Accept Combination (${NAME[side]} First)` });
+    combine.addEventListener("click", () => setOrder(c, [side, other]));
+    row.append(combine);
+  }
+  const ignore = el("button", { class: "link", type: "button", text: "Ignore" });
+  ignore.title = `Mark this conflict handled without taking the ${NAME[side].toLowerCase()} side`;
+  ignore.addEventListener("click", () => {
+    c.ignored = true;
+    setOrder(c, c.order.filter((s) => s !== side));
+  });
+  row.append(ignore);
+  return row;
+}
+
+function renderResult() {
+  const body = $("result");
+  body.replaceChildren();
+  for (const s of file.segments) {
+    const area = el("textarea", { spellcheck: "false" });
+    if (s.kind === "text") {
+      area.value = shown(s.text);
+      area.addEventListener("input", () => { s.text = readBack(area.value, s.text); grow(area); });
+      body.append(area);
+      grow(area);
+      continue;
+    }
+    const state = el("span");
+    const reset = el("button", { class: "link", type: "button", text: "Reset" });
+    reset.title = "Undo the choices and edits of this conflict";
+    reset.addEventListener("click", () => { s.ignored = false; setOrder(s, []); });
+    const wrap = el("div", { class: "conflict", "data-conflict": s.number }, el("div", { class: "conflict-label" }, state, reset), area);
+    area.placeholder = "Accept Incoming or Current above, or type the merged text here";
+    area.addEventListener("input", () => {
+      s.manual = readBack(area.value, s.incoming || s.current);
+      refresh(s, false);
+      update();
+    });
+    Object.assign(s.ui, { area, wrap, state, reset });
+    body.append(wrap);
+    refresh(s);
+  }
+}
+
+function grow(area) {
+  area.style.height = "auto";
+  area.style.height = `${area.scrollHeight}px`;
+}
+
+/** Brings one conflict's boxes, tints, label and (unless typed into) result text up to date. */
+function refresh(c, setValue = true) {
+  if (setValue && c.manual === null) {
+    c.ui.area.value = shown(resultOf(c));
+    grow(c.ui.area);
+  }
+  for (const side of SIDES) {
+    if (c.ui[`${side}Box`]) c.ui[`${side}Box`].checked = c.order.includes(side);
+    c.ui[side]?.classList.toggle("handled", handled(c));
+    c.ui[side]?.classList.toggle("ignored", c.ignored && !c.order.includes(side) && c.manual === null);
+  }
+  const how = c.manual !== null ? "edited"
+    : c.order.length ? c.order.join(" + ")
+    : c.ignored ? "ignored"
+    : "unhandled";
+  c.ui.wrap.classList.toggle("unresolved", !handled(c));
+  c.ui.state.textContent = `Conflict ${c.number + 1} · ${how}`;
+  c.ui.reset.hidden = !handled(c);
+}
+
+function setOrder(c, order) {
+  c.order = order;
+  c.manual = null;
+  refresh(c);
+  update();
+}
+
+function acceptAll(side) {
+  for (const c of conflicts()) {
+    c.order = [side];
+    c.ignored = false;
+    c.manual = null;
+    refresh(c);
+  }
+  update();
+}
+
+/** Gives each conflict the same height in every input pane, so equal scroll offsets line up. */
+function align() {
+  for (const c of conflicts()) {
+    const blocks = ["incoming", "base", "current"].map((p) => c.ui[p]).filter((b) => b && b.offsetParent);
+    blocks.forEach((b) => (b.style.minHeight = ""));
+    const h = Math.max(...blocks.map((b) => b.offsetHeight));
+    blocks.forEach((b) => (b.style.minHeight = `${h}px`));
+  }
+}
+
+function update() {
+  if (!file) return;
+  const all = conflicts();
+  const open = all.filter((c) => !handled(c)).length;
+  const status = $("status");
+  const plural = (n) => (n === 1 ? "" : "s");
+  status.textContent = all.length === 0 ? "No conflicts"
+    : open === 0 ? `All ${all.length} conflict${plural(all.length)} handled`
+    : `${open} conflict${plural(open)} remaining`;
+  status.classList.toggle("done", open === 0);
+  if (open === 0 && confirmIncomplete) { confirmIncomplete = false; hideBanner(); }
+}
+
+// --- navigation, layout, compare -----------------------------------------------------
+
+/** Moves to the next/previous unhandled conflict (any conflict once all are handled). */
+function go(step) {
+  const all = conflicts();
+  if (all.length === 0) return;
+  const open = all.filter((c) => !handled(c));
+  const pool = open.length ? open : all;
+  const after = pool.filter((c) => (step > 0 ? c.number > focused : c.number < focused));
+  const target = after.length ? (step > 0 ? after[0] : after[after.length - 1]) : (step > 0 ? pool[0] : pool[pool.length - 1]);
+  focused = target.number;
+  for (const id of ["incoming", "base", "current", "result"]) {
+    const pane = $(id);
+    const node = pane.querySelector(`[data-conflict="${focused}"]`);
+    if (!node || !pane.offsetParent) continue;
+    pane.scrollTop += node.getBoundingClientRect().top - pane.getBoundingClientRect().top - 40;
+    node.classList.remove("flash");
+    void node.offsetWidth;
+    node.classList.add("flash");
+  }
+}
+
+function toggleBase() {
+  document.body.classList.toggle("with-base");
+  $("toggle-base").classList.toggle("on", document.body.classList.contains("with-base"));
+  $("toggle-base").textContent = document.body.classList.contains("with-base") ? "Hide Base" : "Show Base";
+  align();
+}
+
+function toggleLayout() {
+  const columns = document.body.classList.toggle("columns");
+  document.body.classList.toggle("mixed", !columns);
+  document.body.style.removeProperty("--result-size");
+  $("layout").textContent = columns ? "Mixed Layout" : "Column Layout";
+  requestAnimationFrame(() => { align(); document.querySelectorAll(".result textarea").forEach(grow); });
+}
+
+function compare(left, right) {
+  const text = { incoming: version((c) => c.incoming), current: version((c) => c.current), base: version((c) => c.base) };
+  const label = { incoming: "Incoming", current: "Current", base: "Base" };
+  send({ op: "compare", left: text[left], right: text[right], leftLabel: label[left], rightLabel: label[right],
+         title: `${file.name}: ${label[left]} ↔ ${label[right]}` });
+}
+
+// --- completing ----------------------------------------------------------------------
+
+function merged() {
+  const text = version(resultOf);
+  return file.eol === "\n" ? text : text.replace(/\n/g, file.eol);
+}
+
+function complete() {
+  const open = conflicts().filter((c) => !handled(c)).length;
+  if (open > 0 && !confirmIncomplete) {
+    confirmIncomplete = true;
+    const keeps = hasBase() ? "keep their base text" : "be left out of the file";
+    showBanner("warn", `${open} conflict${open > 1 ? "s are" : " is"} unhandled and will ${keeps}.`, "Complete Anyway", complete);
+    return;
+  }
+  confirmIncomplete = false;
+  $("complete").disabled = true;
+  send({ op: "complete", version: file.version, text: merged() });
+}
+
+function showBanner(kind, text, action, onAction) {
+  $("banner").className = `banner show ${kind}`;
+  $("banner-text").textContent = text;
+  const button = $("banner-action");
+  button.hidden = !action;
+  button.textContent = action || "";
+  button.onclick = onAction || null;
+}
+function hideBanner() { $("banner").className = "banner"; }
+
+// --- wiring --------------------------------------------------------------------------
+
+// Scroll the input panes together; their conflicts have matching heights.
+for (const id of ["incoming", "base", "current"]) {
+  $(id).addEventListener("scroll", () => {
+    for (const other of ["incoming", "base", "current"]) {
+      if (other !== id && Math.abs($(other).scrollTop - $(id).scrollTop) > 1) $(other).scrollTop = $(id).scrollTop;
+    }
+  });
+}
+
+// Drag the splitter to size the result pane.
+$("splitter").addEventListener("pointerdown", (down) => {
+  const splitter = $("splitter");
+  const main = document.querySelector("main").getBoundingClientRect();
+  const columns = document.body.classList.contains("columns");
+  splitter.setPointerCapture(down.pointerId);
+  const move = (e) => {
+    const size = columns ? main.right - e.clientX : main.bottom - e.clientY;
+    const max = (columns ? main.width : main.height) - 160;
+    document.body.style.setProperty("--result-size", `${Math.min(Math.max(size, 120), max)}px`);
+  };
+  splitter.addEventListener("pointermove", move);
+  splitter.addEventListener("pointerup", () => {
+    splitter.removeEventListener("pointermove", move);
+    align();
+    document.querySelectorAll(".result textarea").forEach(grow);
+  }, { once: true });
+});
+
+window.addEventListener("resize", () => { if (file) { align(); document.querySelectorAll(".result textarea").forEach(grow); } });
+window.addEventListener("keydown", (e) => {
+  if (e.altKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+    e.preventDefault();
+    go(e.key === "ArrowDown" ? 1 : -1);
+  }
+});
+
+const menu = $("menu");
+$("menu-button").onclick = (e) => { e.stopPropagation(); menu.classList.toggle("open"); };
+document.addEventListener("click", () => menu.classList.remove("open"));
+
+$("status").onclick = () => go(1);
+$("prev").onclick = () => go(-1);
+$("next").onclick = () => go(1);
+$("all-incoming").onclick = () => acceptAll("incoming");
+$("all-current").onclick = () => acceptAll("current");
+$("toggle-base").onclick = toggleBase;
+$("layout").onclick = toggleLayout;
+$("compare-inputs").onclick = () => compare("incoming", "current");
+$("compare-incoming-base").onclick = $("incoming-vs-base").onclick = () => compare("base", "incoming");
+$("compare-current-base").onclick = $("current-vs-base").onclick = () => compare("base", "current");
+$("reset").onclick = () => loaded && load(loaded);
+$("reload").onclick = () => send({ op: "ready" });
+$("open-text").onclick = () => send({ op: "openText" });
+$("complete").onclick = complete;
+$("banner-close").onclick = () => { confirmIncomplete = false; hideBanner(); };
+
+openidea.onMessage((raw) => {
+  const message = JSON.parse(raw);
+  if (message.op === "load") {
+    $("complete").disabled = false;
+    load(message);
+  } else if (message.op === "error") {
+    $("complete").disabled = false;
+    showBanner("error", message.message, "Reload", () => send({ op: "ready" }));
+  }
+});
+send({ op: "ready" });
+</script>
+</body>
+</html>

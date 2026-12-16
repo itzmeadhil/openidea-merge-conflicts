@@ -1,14 +1,15 @@
 id = "itzmeadhil.merge-conflicts"
 name = "Merge Conflicts"
-version = "0.1.0"
-description = "VS Code-style inline merge conflict resolution: Accept Current / Incoming / Both and Compare actions above every conflict, tinted current and incoming blocks, and conflict navigation."
+version = "0.2.0"
+description = "VS Code-style merge conflict resolution: a merge editor with Incoming, Current and the editable Result, plus Accept Current / Incoming / Both and Compare actions above every conflict, tinted blocks and conflict navigation."
 authors = ["itzme-adhil"]
 license = "MIT"
+change-notes = "0.2.0 — Merge editor (Resolve in Merge Editor): Incoming, Current and the editable Result with line numbers; Accept, Accept Combination (either side first) and Ignore per conflict; Base pane and Compare With Base; Mixed or Column layout; conflict navigation; Complete Merge. 0.1.0 — Inline code lenses, tinted conflict blocks, accept-all and navigation commands."
 homepage = "https://github.com/itzmeadhil/openidea-merge-conflicts"
 categories = ["vcs"]
 icon = "icon.svg"
-# Styled decorations need API 1.17; code lenses 1.4; the diff viewer 1.7.
-engines.openidea = "^1.17"
+# Web tabs (the merge editor) need API 1.23; styled decorations 1.17.
+engines.openidea = "^1.23"
 wasm = "dist/plugin.wasm"
 
 [capabilities]
@@ -18,6 +19,20 @@ required = ["project.read", "editor.read", "editor.write"]
 [[contributes.providers]]
 kinds = ["code-lenses"]
 languages = ["*"]
+
+# The merge editor: one tab per conflicted file, opened by `open-merge-editor`.
+[[contributes.webTabs]]
+id = "merge-editor"
+title = "Merge Editor"
+icon = "web/merge.svg"
+web = "web/index.html"
+keepAlive = true
+restorable = false
+
+[[contributes.commands]]
+id = "open-merge-editor"
+title = "Merge Conflict: Resolve in Merge Editor"
+category = "Merge Conflicts"
 
 [[contributes.commands]]
 id = "accept-current"
