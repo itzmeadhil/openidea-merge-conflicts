@@ -81,7 +81,12 @@ pub fn file_name(path: &str) -> &str {
 }
 
 /// Opens (or focuses) the merge editor of `path`, an absolute path, and sends it the file.
+/// A file without conflict markers (unsaved editor text included) gets no tab.
 pub fn open(path: &str) -> Result<(), Error> {
+    let (project, relative) = project_file(path)?;
+    if conflict::parse(&Text::new(project.read_file(&relative)?)).is_empty() {
+        return Err(format!("No merge conflicts in {}", file_name(path)).into());
+    }
     let mut tab = WebTab::new(TAB, path, format!("Merging: {}", file_name(path)));
     tab.icon = Some("web/merge.svg".into());
     tab.params = Some(serde_json::json!({ "path": path }).to_string());
@@ -228,6 +233,7 @@ mod tests {
     fn opens_one_tab_per_file_and_sends_it_the_file() {
         let host = MockHost::install();
         host.open_editor(FILE, "typescript", TEXT, &[]);
+        host.add_file("src/a.ts", TEXT);
         open(FILE).unwrap();
         let tab = &host.web_tabs()[&(TAB.to_owned(), FILE.to_owned())];
         assert_eq!(tab.title, "Merging: a.ts");
@@ -250,6 +256,7 @@ mod tests {
     fn complete_writes_the_merge_and_closes_the_tab() {
         let host = MockHost::install();
         host.open_editor(FILE, "typescript", TEXT, &[]);
+        host.add_file("src/a.ts", TEXT);
         open(FILE).unwrap();
         handle(FILE, r#"{"op":"complete","version":1,"text":"a\ntheirs\nmine\nz\n"}"#).unwrap();
         assert_eq!(host.editor_text(), "a\ntheirs\nmine\nz\n");
@@ -303,5 +310,14 @@ mod tests {
         assert_eq!(last_reply(&host)["op"], "error");
         assert!(handle("/elsewhere/b.ts", r#"{"op":"ready"}"#).is_err());
         assert!(project_file("/project2/a.ts").is_err());
+    }
+
+    #[test]
+    fn opens_no_tab_for_a_file_without_conflicts() {
+        let host = MockHost::install();
+        host.add_file("src/a.ts", "clean\n");
+        let err = open(FILE).unwrap_err();
+        assert!(err.to_string().contains("No merge conflicts in a.ts"));
+        assert!(host.web_tabs().is_empty());
     }
 }

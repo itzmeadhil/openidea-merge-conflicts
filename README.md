@@ -2,9 +2,10 @@
 
 VS Code-style merge conflict resolution.
 
-- **Merge editor** (VS Code's *Resolve in Merge Editor*): the link above the first conflict, or
-  Find Action, opens the file with **Incoming** on the left, **Current** on the right and the
-  editable **Result** below, line-numbered and scrolled together.
+- **Merge editor** (VS Code's *Resolve in Merge Editor*): the link above the first conflict,
+  right-clicking the file in the Project view or its editor tab, or Find Action opens the file
+  with **Incoming** on the left, **Current** on the right and the editable **Result** below,
+  line-numbered and scrolled together.
   - Per conflict: *Accept Incoming* / *Accept Current* checkboxes, *Accept Combination
     (Incoming First)* / *(Current First)*, *Ignore* (handled, keeping the base), or type into
     the result; *Reset* in the result undoes one conflict.

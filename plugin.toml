@@ -1,10 +1,10 @@
 id = "itzmeadhil.merge-conflicts"
 name = "Merge Conflicts"
-version = "0.2.0"
+version = "0.2.1"
 description = "VS Code-style merge conflict resolution: a merge editor with Incoming, Current and the editable Result, plus Accept Current / Incoming / Both and Compare actions above every conflict, tinted blocks and conflict navigation."
 authors = ["itzme-adhil"]
 license = "MIT"
-change-notes = "0.2.0 — Merge editor (Resolve in Merge Editor): Incoming, Current and the editable Result with line numbers; Accept, Accept Combination (either side first) and Ignore per conflict; Base pane and Compare With Base; Mixed or Column layout; conflict navigation; Complete Merge. 0.1.0 — Inline code lenses, tinted conflict blocks, accept-all and navigation commands."
+change-notes = "0.2.1 — Resolve in Merge Editor in the Project view and editor tab context menus; files without conflict markers report it instead of opening an empty editor. 0.2.0 — Merge editor (Resolve in Merge Editor): Incoming, Current and the editable Result with line numbers; Accept, Accept Combination (either side first) and Ignore per conflict; Base pane and Compare With Base; Mixed or Column layout; conflict navigation; Complete Merge. 0.1.0 — Inline code lenses, tinted conflict blocks, accept-all and navigation commands."
 homepage = "https://github.com/itzmeadhil/openidea-merge-conflicts"
 categories = ["vcs"]
 icon = "icon.svg"
@@ -33,6 +33,18 @@ restorable = false
 id = "open-merge-editor"
 title = "Merge Conflict: Resolve in Merge Editor"
 category = "Merge Conflicts"
+
+# Right-click a file in the Project view or its editor tab: the IDE gives no way to tell
+# conflicted files apart here, so a file without markers gets a "No merge conflicts" error.
+[[contributes.menus]]
+menu = "projectView.context"
+command = "open-merge-editor"
+when = "!resourceIsDir && resourceSelectionCount == 1"
+
+[[contributes.menus]]
+menu = "editorTab.context"
+command = "open-merge-editor"
+when = "!resourceIsDir"
 
 [[contributes.commands]]
 id = "accept-current"

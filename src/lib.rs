@@ -59,6 +59,14 @@ impl Main {
 
 impl Plugin for Main {
     fn run_command(&mut self, id: &str, ctx: &Invocation, arg: Option<&str>) -> Result<Option<String>, Error> {
+        if id == "open-merge-editor" {
+            // A Project view or editor tab menu names the file; elsewhere it is the focused editor's.
+            let path = match ctx.selected_paths().into_iter().next() {
+                Some(path) => path,
+                None => ctx.editor().ok_or("No file is selected")?.path(),
+            };
+            return merge_editor::open(&path).map(|()| None);
+        }
         let editor = ctx.editor().ok_or("No editor is focused")?;
         let doc = editor.document()?;
         let text = Text::new(doc.text);
@@ -77,7 +85,6 @@ impl Plugin for Main {
             "accept-all-current" => self.apply(&editor, doc.version, &all(Choice::Current))?,
             "accept-all-incoming" => self.apply(&editor, doc.version, &all(Choice::Incoming))?,
             "accept-all-both" => self.apply(&editor, doc.version, &all(Choice::Both))?,
-            "open-merge-editor" => merge_editor::open(&editor.path())?,
             "compare" => {
                 let c = target(&conflicts, arg, caret)?;
                 let path = editor.path();
@@ -343,6 +350,25 @@ mod tests {
         assert!(format!("{err:?}").contains("No merge conflicts"));
         let host = open(TWO, 0);
         assert!(run(&host, &mut Main::default(), "nope", None).is_err());
+    }
+
+    #[test]
+    fn opens_the_merge_editor_for_the_file_a_menu_ran_on() {
+        let host = open(TWO, 0);
+        host.add_file("src/a.ts", TWO);
+        host.select_paths(&[FILE]);
+        run(&host, &mut Main::default(), "open-merge-editor", Some(FILE)).unwrap();
+        assert!(host.web_tabs().contains_key(&(merge_editor::TAB.to_owned(), FILE.to_owned())));
+        host.select_paths(&["/project/src/clean.ts"]);
+        host.add_file("src/clean.ts", "clean\n");
+        let err = run(&host, &mut Main::default(), "open-merge-editor", None).unwrap_err();
+        assert!(err.to_string().contains("No merge conflicts in clean.ts"));
+
+        // Without a selection: the focused editor's file.
+        let host = open(TWO, 0);
+        host.add_file("src/a.ts", TWO);
+        run(&host, &mut Main::default(), "open-merge-editor", None).unwrap();
+        assert_eq!(host.web_tabs().len(), 1);
     }
 
     #[test]
