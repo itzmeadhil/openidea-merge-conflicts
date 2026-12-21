@@ -97,7 +97,7 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 [[package]]
 name = "openidea-plugin"
 version = "0.1.0"
-source = "git+https://github.com/itzmeadhil/openidea?branch=feat%2Fplugin-merge-editor#5ea1a88082d0b30ac2f4b89b52ab29a23cb9340b"
+source = "git+https://github.com/itzmeadhil/openidea?branch=feat%2Fplugin-merge-editor#338ba629f52e4cd2733d19fe60fdba747c5cd3cf"
 dependencies = [
  "serde",
  "serde_json",
