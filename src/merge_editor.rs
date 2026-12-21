@@ -6,7 +6,7 @@
 //! The plugin keeps no state: everything is derived from the key and the open document.
 
 use openidea_plugin::views::WebTab;
-use openidea_plugin::{ContentDiff, Error, NotificationLevel, Project, TextEdit, host};
+use openidea_plugin::{ContentDiff, Error, LogLevel, NotificationLevel, Project, TextEdit, host};
 use serde::{Deserialize, Serialize};
 
 use crate::conflict::{self, Text};
@@ -156,21 +156,40 @@ fn load(path: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// Writes the merged text into the document, if it is still the version the page merged.
+/// Writes the merged text, if the document is still the version the page merged: saved and
+/// marked resolved when the grants allow it, otherwise into the open document.
 fn complete(path: &str, version: u64, merged: &str) -> Result<(), Error> {
     let (project, relative) = project_file(path)?;
     let doc = document(&project, path, &relative)?;
     if doc.version != version {
         return Err(Error::Stale);
     }
-    let range = Text::new(doc.text).full_range();
-    project.apply_document_edits(&relative, version, &[TextEdit { range, text: merged.to_owned() }])?;
-    host::notify(
-        NotificationLevel::Info,
-        "Merge Conflicts",
-        &format!("Merged {}. Save it, then mark it resolved in the Commit window.", file_name(path)),
-    );
+    let message = match save_and_mark_resolved(&project, &relative, merged, file_name(path)) {
+        Some(message) => message,
+        None => {
+            let range = Text::new(doc.text).full_range();
+            project.apply_document_edits(&relative, version, &[TextEdit { range, text: merged.to_owned() }])?;
+            format!("Merged {}. Save it, then mark it resolved in the Commit window.", file_name(path))
+        }
+    };
+    host::notify(NotificationLevel::Info, "Merge Conflicts", &message);
     host::close_web_tab(TAB, path)
+}
+
+/// The built-in editor's Apply, with the optional `project.write` and `vcs.write` grants (API
+/// 1.26): saves `merged` and marks the file resolved, so Git stages it. `None` when the file
+/// can't be saved (no grant, or unsaved changes in its editor): edit the document instead.
+fn save_and_mark_resolved(project: &Project, relative: &str, merged: &str, name: &str) -> Option<String> {
+    project.write_file(relative, merged).ok()?;
+    Some(match project.vcs_mark_resolved(relative) {
+        Ok(()) => format!("Merged {name} and marked it resolved."),
+        Err(e) => {
+            if !matches!(e, Error::Denied(_)) {
+                host::log(LogLevel::Warn, &format!("could not mark {relative} resolved: {e:?}"));
+            }
+            format!("Merged and saved {name}. Mark it resolved in the Commit window.")
+        }
+    })
 }
 
 #[cfg(test)]
@@ -262,6 +281,37 @@ mod tests {
         assert_eq!(host.editor_text(), "a\ntheirs\nmine\nz\n");
         assert!(host.web_tabs().is_empty());
         assert!(host.notifications().last().unwrap().body.starts_with("Merged a.ts."));
+    }
+
+    fn save(host: &MockHost) -> Option<String> {
+        host.add_file("src/a.ts", TEXT);
+        let project = host::project_of(FILE).unwrap();
+        save_and_mark_resolved(&project, "src/a.ts", "a\ntheirs\nz\n", "a.ts")
+    }
+
+    #[test]
+    fn saves_and_marks_the_file_resolved_like_apply() {
+        let host = MockHost::install();
+        host.set_conflicts(&["src/a.ts"]);
+        assert_eq!(save(&host).as_deref(), Some("Merged a.ts and marked it resolved."));
+        assert_eq!(host.resolved_conflicts(), ["src/a.ts"]);
+        let saved = host::project_of(FILE).unwrap().read_file("src/a.ts").unwrap();
+        assert_eq!(saved, "a\ntheirs\nz\n");
+    }
+
+    #[test]
+    fn without_vcs_write_saves_and_leaves_marking_resolved_to_the_user() {
+        let host = MockHost::install().with_capabilities(&["project.read", "project.write"]);
+        host.set_conflicts(&["src/a.ts"]);
+        assert!(save(&host).unwrap().starts_with("Merged and saved a.ts. Mark it resolved"));
+        assert!(host.resolved_conflicts().is_empty());
+    }
+
+    #[test]
+    fn without_project_write_edits_the_document_instead() {
+        let host = MockHost::install().with_capabilities(&["project.read", "vcs.write"]);
+        assert_eq!(save(&host), None);
+        assert!(host.resolved_conflicts().is_empty());
     }
 
     #[test]

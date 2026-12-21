@@ -25,8 +25,12 @@ VS Code-style merge conflict resolution.
   Next / Previous Conflict, Resolve in Merge Editor.
 
 Works in any language and any file with Git conflict markers, two-way or diff3
-(`merge.conflictStyle = diff3` / `zdiff3`). It complements OpenIDEA's built-in
-**Git › Resolve Conflicts…** three-way merge editor.
+(`merge.conflictStyle = diff3` / `zdiff3`).
+
+**Use it for Resolve Conflicts** (OpenIDEA with plugin API 1.26): choose *Merge Conflicts* as
+the **Merge editor** in Settings › Version Control. Merge… in the Conflicts dialog and
+*Resolve conflicts…* above a conflicted file then open this merge editor instead of the built-in
+one, which stays the default and comes back when the plugin is disabled or uninstalled.
 
 ## Capabilities
 
@@ -35,8 +39,11 @@ Works in any language and any file with Git conflict markers, two-way or diff3
 | `project.read` | Paint the current / incoming tints (editor decorations).            |
 | `editor.read`  | Read the focused editor's text and caret to find the conflict.      |
 | `editor.write` | Replace a conflict block with the side(s) you accept, and write the merge editor's result. |
+| `project.write` | Optional. *Complete Merge* saves the file, as the built-in editor's Apply does. |
+| `vcs.write`    | Optional. *Complete Merge* marks the saved file resolved (Git stages it). |
 
-No network, process or file-system access.
+Without the optional two, *Complete Merge* writes the result into the open editor; you save it
+and mark it resolved in the Commit window. No network or process access.
 
 ## Develop
 

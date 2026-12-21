@@ -1,6 +1,6 @@
 [package]
 name = "openidea-plugin-merge-conflicts"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 publish = false
 
@@ -12,7 +12,8 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 # Pinned to the release of the installed IDE (plugin API 1.23).
-openidea-plugin = { git = "https://github.com/l0ng-ai/openidea", tag = "v0.1.60" }
+# Until an OpenIDEA release ships plugin API 1.26 (l0ng-ai/openidea#10769).
+openidea-plugin = { git = "https://github.com/itzmeadhil/openidea", branch = "feat/plugin-merge-editor" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

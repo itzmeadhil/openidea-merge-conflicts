@@ -1,19 +1,22 @@
 id = "itzmeadhil.merge-conflicts"
 name = "Merge Conflicts"
-version = "0.2.1"
+version = "0.3.0"
 description = "VS Code-style merge conflict resolution: a merge editor with Incoming, Current and the editable Result, plus Accept Current / Incoming / Both and Compare actions above every conflict, tinted blocks and conflict navigation."
 authors = ["itzme-adhil"]
 license = "MIT"
-change-notes = "0.2.1 — Resolve in Merge Editor in the Project view and editor tab context menus; files without conflict markers report it instead of opening an empty editor. 0.2.0 — Merge editor (Resolve in Merge Editor): Incoming, Current and the editable Result with line numbers; Accept, Accept Combination (either side first) and Ignore per conflict; Base pane and Compare With Base; Mixed or Column layout; conflict navigation; Complete Merge. 0.1.0 — Inline code lenses, tinted conflict blocks, accept-all and navigation commands."
+change-notes = "0.3.0 — Can be the IDE's merge editor: pick Merge Conflicts as the Merge editor in Settings › Version Control and every Resolve conflicts action opens it. With the optional project.write and vcs.write permissions, Complete Merge saves the file and marks it resolved. 0.2.1 — Resolve in Merge Editor in the Project view and editor tab context menus; files without conflict markers report it instead of opening an empty editor. 0.2.0 — Merge editor (Resolve in Merge Editor): Incoming, Current and the editable Result with line numbers; Accept, Accept Combination (either side first) and Ignore per conflict; Base pane and Compare With Base; Mixed or Column layout; conflict navigation; Complete Merge. 0.1.0 — Inline code lenses, tinted conflict blocks, accept-all and navigation commands."
 homepage = "https://github.com/itzmeadhil/openidea-merge-conflicts"
 categories = ["vcs"]
 icon = "icon.svg"
-# Web tabs (the merge editor) need API 1.23; styled decorations 1.17.
-engines.openidea = "^1.23"
+# The mergeEditor contribution and Project::vcs_mark_resolved need API 1.26.
+engines.openidea = "^1.26"
 wasm = "dist/plugin.wasm"
 
 [capabilities]
 required = ["project.read", "editor.read", "editor.write"]
+# Complete Merge saves the file and marks it resolved (the built-in editor's Apply) when
+# granted; without them it edits the open document and the user saves and stages it.
+optional = ["project.write", "vcs.write"]
 
 # The code lenses run for every language: conflict markers can appear in any file.
 [[contributes.providers]]
@@ -33,6 +36,11 @@ restorable = false
 id = "open-merge-editor"
 title = "Merge Conflict: Resolve in Merge Editor"
 category = "Merge Conflicts"
+
+# Offered in Settings › Version Control › Merge editor; once the user picks it there, every
+# Resolve conflicts action runs this command with the conflicted file's absolute path.
+[[contributes.mergeEditor]]
+command = "open-merge-editor"
 
 # Right-click a file in the Project view or its editor tab: the IDE gives no way to tell
 # conflicted files apart here, so a file without markers gets a "No merge conflicts" error.
