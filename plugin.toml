@@ -1,10 +1,10 @@
 id = "itzmeadhil.merge-conflicts"
 name = "Merge Conflicts"
-version = "0.3.0"
+version = "0.4.0"
 description = "VS Code-style merge conflict resolution: a merge editor with Incoming, Current and the editable Result, plus Accept Current / Incoming / Both and Compare actions above every conflict, tinted blocks and conflict navigation."
 authors = ["itzme-adhil"]
 license = "MIT"
-change-notes = "0.3.0 — Can be the IDE's merge editor: pick Merge Conflicts as the Merge editor in Settings › Version Control and every Resolve conflicts action opens it. With the optional project.write and vcs.write permissions, Complete Merge saves the file and marks it resolved. 0.2.1 — Resolve in Merge Editor in the Project view and editor tab context menus; files without conflict markers report it instead of opening an empty editor. 0.2.0 — Merge editor (Resolve in Merge Editor): Incoming, Current and the editable Result with line numbers; Accept, Accept Combination (either side first) and Ignore per conflict; Base pane and Compare With Base; Mixed or Column layout; conflict navigation; Complete Merge. 0.1.0 — Inline code lenses, tinted conflict blocks, accept-all and navigation commands."
+change-notes = "0.4.0 — The merge editor's panes are real code editors: syntax highlighting, the IDE's editor font, find, multiple carets, bracket matching, and Undo that also covers Accept and Ignore. Very large files no longer slow the IDE down. 0.3.0 — Can be the IDE's merge editor: pick Merge Conflicts as the Merge editor in Settings › Version Control and every Resolve conflicts action opens it. With the optional project.write and vcs.write permissions, Complete Merge saves the file and marks it resolved. 0.2.1 — Resolve in Merge Editor in the Project view and editor tab context menus; files without conflict markers report it instead of opening an empty editor. 0.2.0 — Merge editor (Resolve in Merge Editor): Incoming, Current and the editable Result with line numbers; Accept, Accept Combination (either side first) and Ignore per conflict; Base pane and Compare With Base; Mixed or Column layout; conflict navigation; Complete Merge. 0.1.0 — Inline code lenses, tinted conflict blocks, accept-all and navigation commands."
 homepage = "https://github.com/itzmeadhil/openidea-merge-conflicts"
 categories = ["vcs"]
 icon = "icon.svg"

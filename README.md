@@ -5,10 +5,11 @@ VS Code-style merge conflict resolution.
 - **Merge editor** (VS Code's *Resolve in Merge Editor*): the link above the first conflict,
   right-clicking the file in the Project view or its editor tab, or Find Action opens the file
   with **Incoming** on the left, **Current** on the right and the editable **Result** below,
-  line-numbered and scrolled together.
+  scrolled together. The panes are code editors like the IDE's own (CodeMirror): syntax
+  highlighting, line numbers, find (⌘F / Ctrl+F), multiple carets, bracket matching.
   - Per conflict: *Accept Incoming* / *Accept Current* checkboxes, *Accept Combination
     (Incoming First)* / *(Current First)*, *Ignore* (handled, keeping the base), or type into
-    the result; *Reset* in the result undoes one conflict.
+    the result; *Reset* in the result undoes one conflict, and Undo covers choices as well as typing.
   - *Show Base* adds the common ancestor pane (diff3 / zdiff3 markers); *Compare With Base* and
     *Compare Incoming ↔ Current* open the IDE's diff viewer.
   - *N conflicts remaining* (click it, or Alt+↓ / Alt+↑) goes to the next unhandled conflict;
@@ -47,7 +48,15 @@ and mark it resolved in the Commit window. No network or process access.
 
 ## Develop
 
-Rust with the `wasm32-wasip2` target. The SDK is pinned to the IDE release in `Cargo.toml`.
+The page's script `web/editor.js` is built from `editor/` and committed; rebuild it after a change
+there:
+
+```sh
+cd editor && pnpm install && pnpm build
+npx playwright-core install webkit && pnpm test   # drives the page in WebKit
+```
+
+The rest is Rust with the `wasm32-wasip2` target. The SDK is pinned to the IDE release in `Cargo.toml`.
 
 ```sh
 cargo test                     # parser and commands, against the SDK's mock host
@@ -62,7 +71,7 @@ Install the tool with
 
 - `src/conflict.rs`: finds conflict blocks and computes each resolution's edit (pure, no host calls).
 - `src/lib.rs`: the code-lens provider (which also repaints the tints) and the commands.
-- `src/merge_editor.rs` + `web/index.html`: the merge editor web tab. The plugin sends the file
+- `src/merge_editor.rs` + `web/index.html` + `editor/`: the merge editor web tab. The plugin sends the file
   as segments (common text and conflict blocks); the page sends back the merged text.
 - `plugin.toml`: commands, the `code-lenses` provider for all languages, capabilities
   (`project.read` for decorations, `editor.read`/`editor.write` for the edits).

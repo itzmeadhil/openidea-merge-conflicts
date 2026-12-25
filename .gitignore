@@ -3,3 +3,4 @@
 .DS_Store
 *.oiplugin
 .openidea/
+node_modules/
