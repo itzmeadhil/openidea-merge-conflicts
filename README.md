@@ -56,7 +56,7 @@ openidea-plugin link           # load this folder in the IDE, then Settings › 
 ```
 
 Install the tool with
-`cargo install --locked --git https://github.com/l0ng-ai/openidea --tag v0.1.60 ide-host --bin openidea-plugin`.
+`cargo install --locked --git https://github.com/l0ng-ai/openidea --tag v0.1.63 ide-host --bin openidea-plugin`.
 
 ## Layout
 
