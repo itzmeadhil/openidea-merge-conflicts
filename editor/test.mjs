@@ -11,7 +11,7 @@ const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
 await page.addInitScript(() => {
   window.sent = [];
-  window.openidea = { postMessage: (m) => sent.push(JSON.parse(m)), onMessage: (fn) => (window.reply = (m) => fn(JSON.stringify(m))) };
+  window.openidea = { tab: { get: async () => ({ params: JSON.stringify({ path: "/project/a.ts" }) }) }, postMessage: (m) => sent.push(JSON.parse(m)), onMessage: (fn) => (window.reply = (m) => fn(JSON.stringify(m))) };
   const vars = { bg: "#1f1f1f", fg: "#cccccc", "fg-strong": "#fff", "fg-muted": "#9d9d9d", border: "#2b2b2b", accent: "#0078d4",
     "fg-on-accent": "#fff", warning: "#cca700", success: "#2ea043", link: "#4daafc", "bg-hover": "#2a2d2e", "bg-elevated": "#252526" };
   const apply = () => { for (const [k, v] of Object.entries(vars)) document.documentElement.style.setProperty(`--openidea-${k}`, v); };
@@ -21,7 +21,17 @@ await page.goto(new URL("../web/index.html", import.meta.url).href);
 
 const text = (t) => ({ kind: "text", text: t });
 const conflict = (current, incoming, base = null) => ({ kind: "conflict", current, incoming, base, currentLabel: "HEAD", incomingLabel: "feature" });
-const load = (segments, name = "a.ts") => page.evaluate((m) => reply(m), { op: "load", name, version: 7, segments });
+/** What the plugin sends when the merge editor is opened on this tab. */
+const push = (segments, version, name = "a.ts") => page.evaluate((m) => reply(m), { op: "load", name, version, segments });
+/** Loads a file as the answer to Reload, which replaces whatever is there. */
+const load = async (segments, name, version = "7") => {
+  await page.evaluate(() => document.getElementById("reload").click());
+  if (await page.locator("#banner-action", { hasText: "Reload" }).isVisible()) await page.click("#banner-action");
+  await push(segments, version, name);
+};
+const shown = () => page.locator("#result .cm-line").evaluateAll((lines) => lines.map((l) => (l.querySelector(".cm-merge-hint") ? "(hint)" : l.textContent)));
+const line = (t) => page.locator("#result .cm-line", { hasText: t });
+const hint = () => page.locator("#result .cm-merge-hint").first().locator("xpath=..");
 const accept = (pane, n) => page.locator(`#${pane} .cm-merge-actions`).nth(n).locator("input");
 const button = (pane, n, name) => page.locator(`#${pane} .cm-merge-actions`).nth(n).getByRole("button", { name });
 const status = () => page.locator("#status").textContent();
@@ -32,7 +42,7 @@ const complete = async () => {
   await page.click("#complete");
   if (await page.locator("#banner.show #banner-action").isVisible()) await page.click("#banner-action");
   const m = await page.evaluate(() => sent.find((s) => s.op === "complete"));
-  assert.equal(m.version, 7);
+  assert.equal(m.version, "7");
   return m.text;
 };
 let passed = 0;
@@ -46,7 +56,7 @@ const THEIRS = "  readonly limit = 50; // more\n";
 const MID = "}\n\nconst done = true;\n";
 const FILE = [text(HEAD), conflict(MINE, THEIRS, "  limit = 10;\n"), text(MID), conflict("", "export default A;\n", ""), text("// end\n")];
 
-await test("asks for the file", async () => assert.deepEqual(await page.evaluate(() => sent[0]), { op: "ready" }));
+await test("asks for the file", async () => assert.deepEqual(await page.evaluate(() => sent[0]), { path: "/project/a.ts", op: "ready" }));
 
 await test("panes are highlighted editors with line numbers in the IDE's font", async () => {
   await load(FILE);
@@ -146,10 +156,88 @@ await test("conflicts next to each other, and at both ends of the file", async (
   assert.equal(await complete(), "b\na\nd\nm\nf\n");
 });
 
-await test("CRLF files stay CRLF", async () => {
-  await load([text("a\r\n"), conflict("b\r\n", "c\r\n"), text("d\r\n")]);
+const SMALL = [text("a\n"), conflict("m\n", "t\n"), text("z\n")];
+
+await test("typing on the line above a conflict doesn't freeze the page", async () => {
+  for (const name of ["a.txt", "a.ts"]) {
+    await load(SMALL, name);
+    await line(/^a$/).click();
+    await page.keyboard.press("End");
+    // A frozen page never answers, so a plain await would hang the whole run.
+    const typed = await Promise.race([page.keyboard.type("bc").then(() => true), new Promise((r) => setTimeout(() => r(false), 5000))]);
+    if (!typed) { console.error("FAIL typing above a conflict froze the page"); process.exit(1); }
+    assert.equal(await complete(), "abc\nz\n");
+  }
+});
+
+await test("deleting the newline before an empty conflict never joins lines out of sight", async () => {
+  const joins = [
+    async () => { await hint().click(); await page.keyboard.press("Backspace"); },
+    async () => { await line(/^a$/).click(); await page.keyboard.press("End"); await page.keyboard.press("Delete"); },
+  ];
+  for (const join of joins) {
+    await load(SMALL);
+    await join();
+    assert.deepEqual(await shown(), ["a", "z", ""]);
+    assert.equal(await complete(), "a\nz\n");
+    await accept("incoming", 0).check();
+    assert.equal(await complete(), "a\nt\nz\n");
+    await accept("incoming", 0).uncheck();
+    assert.equal(await complete(), "a\nz\n");
+  }
+  await load([text("a\n"), conflict("m\n", "t\n"), conflict("n\n", "u\n")]);
+  await hint().click();
+  await page.keyboard.press("Backspace");
   await page.click("#all-incoming");
-  assert.equal(await complete(), "a\r\nc\r\nd\r\n");
+  assert.equal(await complete(), "a\nt\nu\n");
+});
+
+await test("opening the merge editor again keeps the work on the tab", async () => {
+  await load(SMALL);
+  await page.click("#all-incoming");
+  await push(SMALL, "7");
+  assert.equal(await page.locator("#banner.show").count(), 0);
+  assert.equal(await complete(), "a\nt\nz\n");
+  await push([text("new\n"), ...SMALL], "8");
+  assert.match(await page.locator("#banner.show #banner-text").textContent(), /changed/);
+  assert.deepEqual(await shown(), ["a", "t", "z", ""]);
+  await page.click("#banner-action");
+  await push([text("new\n"), ...SMALL], "8");
+  assert.deepEqual(await shown(), ["new", "a", "(hint)", "z", ""]);
+  // Without work there is nothing to lose.
+  await push(SMALL, "9");
+  assert.deepEqual(await shown(), ["a", "(hint)", "z", ""]);
+});
+
+await test("Reload asks before it discards work, and Reset Result can be undone", async () => {
+  await load(SMALL);
+  await page.click("#all-incoming");
+  await page.evaluate(() => { sent.length = 0; document.getElementById("reload").click(); });
+  assert.match(await page.locator("#banner.show #banner-text").textContent(), /discards/);
+  assert.equal(await page.evaluate(() => sent.length), 0);
+  await page.click("#banner-close");
+  await page.evaluate(() => document.getElementById("reset").click());
+  assert.equal(await status(), "1 conflict remaining");
+  assert.deepEqual(await shown(), ["a", "(hint)", "z", ""]);
+  await undo();
+  assert.equal(await status(), "All 1 conflict handled");
+  assert.equal(await complete(), "a\nt\nz\n");
+});
+
+await test("Complete Merge warns about conflict markers left in the result", async () => {
+  await load([...SMALL, text("Title\n=======\n<<<<<<< HEAD\nx\n")]);
+  await page.click("#all-incoming");
+  await page.evaluate(() => (sent.length = 0));
+  await page.click("#complete");
+  assert.match(await page.locator("#banner.show #banner-text").textContent(), /conflict marker on line 6\./);
+  assert.equal(await page.evaluate(() => sent.length), 0);
+  await line(/^<<<<<<< HEAD$/).click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Shift+Home");
+  await page.keyboard.press("Backspace");
+  assert.equal(await page.locator("#banner.show").count(), 0);
+  await page.click("#complete");
+  assert.equal(await page.evaluate(() => sent[0]?.text), "a\nt\nz\nTitle\n=======\n\nx\n");
 });
 
 await test("conflicts line up across the panes, Base included", async () => {

@@ -17,6 +17,8 @@ VS Code-style merge conflict resolution.
   - *Complete Merge* writes the result into the file; save it, then mark it resolved in the
     Commit window (plugins can't stage files without a high-risk permission, so the plugin
     doesn't ask for one).
+  - Not for conflicts without markers (a file deleted on one side, or a binary one): choose Accept
+    Yours / Accept Theirs in the Conflicts dialog. Files over 8 MB: use the code lenses.
 - **Code lenses** above every `<<<<<<<` line: *Accept Current Change*, *Accept Incoming Change*,
   *Accept Both Changes*, *Compare Changes*.
 - **Tinted blocks**: current side green, incoming side blue, common ancestor (diff3) grey, with

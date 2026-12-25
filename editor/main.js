@@ -2,22 +2,24 @@
  *  src/merge_editor.rs through openidea.postMessage / onMessage. */
 import { EditorState, Prec } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
-import { history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { history, historyKeymap, indentWithTab, undoDepth } from "@codemirror/commands";
 import { indentOnInput } from "@codemirror/language";
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import { editorBase, indentOf } from "./setup.js";
-import { choices, initial, lineNumbering, merged, rangeHistory, ranges, states } from "./result.js";
+import { choices, initial, lineNumbering, merged, rangeHistory, ranges, startOver, states } from "./result.js";
 import { setSides, sideView, versionOf } from "./sides.js";
 
 const $ = (id) => document.getElementById(id);
-const send = (message) => openidea.postMessage(JSON.stringify(message));
+/** The file's path goes with every message: the tab's key can't hold a long one. */
+let path;
+const send = (message) => openidea.postMessage(JSON.stringify({ path, ...message }));
 
-/** The file as loaded: { name, version, eol, segments }. */
+/** The file as loaded: { name, version, segments }. */
 let file = null;
 let conflicts = [];
-let loaded = null; // the load message, for Reset Result
+let asked = true; // this page asked for the next load, so it may replace the work done here
 let focused = -1; // the conflict the navigation is on
-let confirmIncomplete = false;
+let confirmed = false; // the warning about completing has been shown
 let result = null; // the Result's EditorView
 let sides = {}; // incoming / base / current: { view, at }; Base only once it is shown
 let current = []; // the conflicts' states, as last drawn
@@ -90,22 +92,14 @@ const navigation = Prec.highest(keymap.of([
 ]));
 
 function load(message) {
-  loaded = message;
-  const texts = message.segments.flatMap((s) => [s.text, s.current, s.incoming, s.base]);
-  const crlf = texts.some((t) => t?.includes("\r\n"));
-  const lf = (t) => (t == null ? null : t.replace(/\r\n/g, "\n"));
   let number = 0;
   file = {
     name: message.name,
     version: message.version,
-    eol: crlf ? "\r\n" : "\n",
-    segments: message.segments.map((s) => s.kind === "text"
-      ? { kind: "text", text: lf(s.text) }
-      : { ...s, current: lf(s.current), incoming: lf(s.incoming), base: lf(s.base), number: number++ }),
+    segments: message.segments.map((s) => (s.kind === "text" ? s : { ...s, number: number++ })),
   };
   conflicts = file.segments.filter((s) => s.kind === "conflict");
   focused = -1;
-  confirmIncomplete = false;
   hideBanner();
   $("title").textContent = file.name;
   const first = conflicts[0];
@@ -185,7 +179,7 @@ function update() {
     : open === 0 ? `All ${conflicts.length} conflict${plural(conflicts.length)} handled`
     : `${open} conflict${plural(open)} remaining`;
   status.classList.toggle("done", open === 0);
-  if (open === 0 && confirmIncomplete) { confirmIncomplete = false; hideBanner(); }
+  if (confirmed) hideBanner();
 }
 
 function choose(c, order, ignored) {
@@ -245,22 +239,48 @@ function compare(left, right) {
 
 // --- completing ----------------------------------------------------------------------
 
+/** A marker line in the result: of a block the parser couldn't read, or typed or pasted in.
+ *  `=======` alone isn't one, as it also underlines headings. */
+const MARKER = /^(?:<{7}|>{7}|\|{7})(?: |$)/m;
+
 function complete() {
   if (!file) return;
+  const text = merged(result.state, conflicts);
+  const warnings = [];
   const open = current.filter((s) => !s.handled).length;
-  if (open > 0 && !confirmIncomplete) {
-    confirmIncomplete = true;
-    const keeps = hasBase() ? "keep their base text" : "be left out of the file";
-    showBanner("warn", `${open} conflict${open > 1 ? "s are" : " is"} unhandled and will ${keeps}.`, "Complete Anyway", complete);
+  if (open > 0) warnings.push(`${open} conflict${open > 1 ? "s are" : " is"} unhandled and will ${hasBase() ? "keep their base text" : "be left out of the file"}.`);
+  const marker = MARKER.exec(text);
+  if (marker) warnings.push(`The result still has a conflict marker on line ${text.slice(0, marker.index).split("\n").length}.`);
+  if (warnings.length && !confirmed) {
+    showBanner("warn", warnings.join(" "), "Complete Anyway", complete);
+    confirmed = true;
     return;
   }
-  confirmIncomplete = false;
+  confirmed = false;
   $("complete").disabled = true;
-  const text = merged(result.state, conflicts);
-  send({ op: "complete", version: file.version, text: file.eol === "\n" ? text : text.replace(/\n/g, file.eol) });
+  send({ op: "complete", version: file.version, text });
+}
+
+// --- loading again -------------------------------------------------------------------
+
+const edited = () => result !== null && undoDepth(result.state) > 0;
+
+function reload() {
+  asked = true;
+  send({ op: "ready" });
+}
+
+/** Takes a file from the plugin. One this page didn't ask for (the merge editor was opened
+ *  again on this tab) never replaces choices and edits. */
+function receive(message) {
+  const same = file?.version === message.version;
+  if (asked || (!same && !edited())) load(message);
+  else if (!same) showBanner("warn", "The file changed since it was loaded here. Reloading discards your choices and edits.", "Reload", reload);
+  asked = false;
 }
 
 function showBanner(kind, text, action, onAction) {
+  confirmed = false;
   $("banner").className = `banner show ${kind}`;
   $("banner-text").textContent = text;
   const button = $("banner-action");
@@ -268,7 +288,7 @@ function showBanner(kind, text, action, onAction) {
   button.textContent = action || "";
   button.onclick = onAction || null;
 }
-function hideBanner() { $("banner").className = "banner"; }
+function hideBanner() { confirmed = false; $("banner").className = "banner"; }
 
 // --- wiring --------------------------------------------------------------------------
 
@@ -308,20 +328,26 @@ $("layout").onclick = toggleLayout;
 $("compare-inputs").onclick = () => compare("incoming", "current");
 $("compare-incoming-base").onclick = $("incoming-vs-base").onclick = () => compare("base", "incoming");
 $("compare-current-base").onclick = $("current-vs-base").onclick = () => compare("base", "current");
-$("reset").onclick = () => loaded && load(loaded);
-$("reload").onclick = () => send({ op: "ready" });
+$("reset").onclick = () => file && result.dispatch(startOver(result.state, file.segments));
+$("reload").onclick = () => edited()
+  ? showBanner("warn", "Reloading discards your choices and edits.", "Reload", reload)
+  : reload();
 $("open-text").onclick = () => send({ op: "openText" });
 $("complete").onclick = complete;
-$("banner-close").onclick = () => { confirmIncomplete = false; hideBanner(); };
+$("banner-close").onclick = hideBanner;
 
 openidea.onMessage((raw) => {
   const message = JSON.parse(raw);
   if (message.op === "load") {
     $("complete").disabled = false;
-    load(message);
+    receive(message);
   } else if (message.op === "error") {
+    asked = false;
     $("complete").disabled = false;
-    showBanner("error", message.message, "Reload", () => send({ op: "ready" }));
+    showBanner("error", message.message, "Reload", reload);
   }
 });
-send({ op: "ready" });
+openidea.tab.get().then((tab) => {
+  ({ path } = JSON.parse(tab.params));
+  reload();
+});

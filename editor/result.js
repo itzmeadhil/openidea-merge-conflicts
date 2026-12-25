@@ -3,7 +3,8 @@
 import { EditorState, StateEffect, StateField } from "@codemirror/state";
 import { invertedEffects, isolateHistory } from "@codemirror/commands";
 
-/** Replaces one conflict's choice: { number, order, ignored, length } (`length`: of its new text). */
+/** Replaces one conflict's choice: { number, order, ignored, lead, length } (`lead`: of the newline put
+ *  before its new text, `length`: of that text). */
 const choose = StateEffect.define();
 /** Puts back a whole earlier field value; Undo and Redo. */
 const restore = StateEffect.define();
@@ -29,7 +30,7 @@ export const ranges = StateField.define({
     let end = 0;
     return value.map((r, number) => {
       const choice = chosen.get(number);
-      const from = Math.max(end, tr.changes.mapPos(r.from, -1));
+      const from = Math.max(end, tr.changes.mapPos(r.from, -1)) + (choice?.lead ?? 0);
       const to = choice ? from + choice.length : Math.max(from, tr.changes.mapPos(r.to, -1));
       end = to;
       return { from, to, order: choice?.order ?? r.order, ignored: choice?.ignored ?? r.ignored };
@@ -42,6 +43,17 @@ export const rangeHistory = invertedEffects.of((tr) =>
 
 /** The starting text and ranges of a file, with every conflict undecided. */
 export function initial(segments) {
+  const { doc, value } = start(segments);
+  return { doc, field: ranges.init(() => value) };
+}
+
+/** The transaction that goes back to the starting text; Undo brings the work back. */
+export function startOver(state, segments) {
+  const { doc, value } = start(segments);
+  return { changes: { from: 0, to: state.doc.length, insert: doc }, effects: restore.of(value), annotations: isolateHistory.of("full"), userEvent: "input.merge" };
+}
+
+function start(segments) {
   let doc = "";
   const value = [];
   for (const s of segments) {
@@ -49,8 +61,11 @@ export function initial(segments) {
     doc += s.kind === "text" ? s.text : shown(s, { order: [] });
     if (s.kind === "conflict") value.push({ from, to: doc.length, order: [], ignored: false });
   }
-  return { doc, field: ranges.init(() => value) };
+  return { doc, value };
 }
+
+/** Whether `pos` starts a line. A conflict stops doing so when the newline before it is deleted. */
+const startsLine = (state, pos) => pos === 0 || state.sliceDoc(pos - 1, pos) === "\n";
 
 /** Each conflict's state: its choice, whether its text was typed into, and whether it is done. */
 export function states(state, conflicts) {
@@ -59,22 +74,28 @@ export function states(state, conflicts) {
     return {
       order: r.order, ignored: r.ignored, edited,
       handled: edited || r.ignored || r.order.length > 0,
-      /** The empty line that only stands for "no text"; it isn't part of the file. */
-      phantom: !edited && resultOf(conflicts[i], r) === "",
+      /** The empty line that only stands for "no text"; it isn't part of the file. Joined to the
+       *  line before it, its newline is that line's end, so it is. */
+      phantom: !edited && resultOf(conflicts[i], r) === "" && startsLine(state, r.from),
     };
   });
 }
 
-/** The transaction that gives conflicts new choices ([{ number, order, ignored }]) and their text. */
+/** The transaction that gives conflicts new choices ([{ number, order, ignored }], in file order) and
+ *  their text, always on lines of its own. */
 export function choices(state, conflicts, list) {
   const at = state.field(ranges);
   const changes = [];
   const effects = [];
+  let previous = null;
   for (const { number, order, ignored } of list) {
-    const insert = shown(conflicts[number], { order });
+    const text = shown(conflicts[number], { order });
     const { from, to } = at[number];
+    const own = previous?.to === from ? previous.text.endsWith("\n") : startsLine(state, from);
+    const insert = own ? text : `\n${text}`;
     if (state.sliceDoc(from, to) !== insert) changes.push({ from, to, insert });
-    effects.push(choose.of({ number, order, ignored, length: insert.length }));
+    effects.push(choose.of({ number, order, ignored, lead: insert.length - text.length, length: text.length }));
+    previous = { to, text };
   }
   return { changes, effects, annotations: isolateHistory.of("full"), userEvent: "input.merge" };
 }
