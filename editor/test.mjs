@@ -284,6 +284,109 @@ await test("an 80,000-line file stays light, scrolls together and steps to a con
   console.log(`  80k lines: ${ms} ms to load, ${elements} elements in the page`);
 });
 
+await test("marks the words that differ between the sides", async () => {
+  const marked = (pane) => page.locator(`#${pane} .cm-merge-word`).evaluateAll((all) => all.map((e) => e.textContent).join("|"));
+  await load([conflict("const limit = 20;\nsend(a, b);\n", "const limit = 50;\nsend(a, b, c);\n"), text("z\n")]);
+  assert.equal(await marked("current"), "2");
+  assert.equal(await marked("incoming"), "5|, c");
+  assert.equal(await page.locator("#result .cm-merge-word").count(), 0);
+  // Sides with nothing in common stay plain.
+  await load([conflict("alpha beta\n", "12345 67890\n"), text("z\n")]);
+  assert.equal(await marked("incoming"), "");
+});
+
+await test("opens at the first conflict", async () => {
+  await load([text("line\n".repeat(3000)), conflict("m\n", "t\n"), text("line\n".repeat(3000)), conflict("n\n", "u\n")]);
+  await page.waitForTimeout(200);
+  for (const pane of ["incoming", "current", "result"]) assert.ok(await page.locator(`#${pane} .cm-merge-line`).first().isVisible(), pane);
+  assert.equal(await page.evaluate(() => document.querySelector("#result .cm-activeLineGutter")?.textContent), "");
+  await page.click("#next");
+  await page.waitForTimeout(200);
+  assert.ok(await page.locator("#incoming .cm-line", { hasText: /^u$/ }).isVisible());
+});
+
+await test("remembers the layout", async () => {
+  const other = await browser.newPage();
+  await other.addInitScript(() => {
+    window.sent = [];
+    window.openidea = { tab: { get: async () => ({ params: "{}" }) }, postMessage: (m) => sent.push(JSON.parse(m)), onMessage: (fn) => (window.reply = (m) => fn(JSON.stringify(m))) };
+  });
+  await other.goto(page.url());
+  await other.evaluate((m) => reply(m), { op: "load", name: "a.ts", version: "1", segments: FILE, layout: { columns: true, base: true } });
+  assert.equal(await other.evaluate(() => document.body.className), "columns with-base");
+  await other.evaluate(() => { document.getElementById("layout").click(); document.getElementById("toggle-base").click(); });
+  assert.equal(await other.evaluate(() => document.body.className), "mixed");
+  assert.deepEqual(await other.evaluate(() => sent.filter((m) => m.op === "layout").map((m) => [m.columns, m.base])), [[false, true], [false, false]]);
+  // A file without a base hides the pane, but doesn't change what is remembered.
+  await other.evaluate(() => { document.getElementById("toggle-base").click(); sent.length = 0; reply({ op: "load", name: "a.ts", version: "2", segments: [{ kind: "conflict", current: "a\n", incoming: "b\n", base: null }] }); });
+  assert.equal(await other.evaluate(() => sent.some((m) => m.op === "layout")), false);
+  await other.close();
+});
+
+await test("every control can be reached in a narrow window", async () => {
+  await load(FILE);
+  await page.evaluate(() => document.body.classList.contains("with-base") || document.getElementById("toggle-base").click());
+  for (const width of [1300, 760, 600, 420]) {
+    await page.setViewportSize({ width, height: 700 });
+    await page.waitForTimeout(60);
+    const out = await page.evaluate(() => {
+      const missing = [];
+      for (const e of document.querySelectorAll("header .toolbar > button, #menu-button, #incoming .cm-merge-actions :is(input, button)")) {
+        if (e.closest(".cm-merge-actions")) e.scrollIntoView({ block: "nearest", inline: "nearest" });
+        const r = e.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        if (!e.contains(hit)) missing.push(`${e.id || e.textContent || e.type} at ${r.x | 0},${r.y | 0} ${r.width | 0}x${r.height | 0} hit ${hit?.outerHTML.slice(0, 90)}`);
+      }
+      return { missing, wide: document.documentElement.scrollWidth - innerWidth };
+    });
+    assert.deepEqual(out, { missing: [], wide: 0 }, `${width}px`);
+    if (shots) await page.screenshot({ path: `${shots}/${engine}-${width}.png` });
+  }
+  await page.setViewportSize({ width: 1300, height: 800 });
+  await page.evaluate(() => document.getElementById("toggle-base").click());
+});
+
+await test("the controls stay beside the line numbers when a pane is scrolled sideways", async () => {
+  await load([text(`${"wide ".repeat(100)}\n`), conflict("m\n", "t\n")]);
+  const gap = () => page.evaluate(() => {
+    const [row, gutter] = ["#incoming .cm-merge-actions", "#incoming .cm-gutters"].map((s) => document.querySelector(s).getBoundingClientRect());
+    return Math.round(row.left - gutter.right);
+  });
+  await page.waitForTimeout(200); // it goes to the first conflict in the next frame
+  assert.equal(await gap(), 0);
+  await page.evaluate(() => { document.querySelector("#incoming .cm-scroller").scrollLeft = 300; });
+  await page.waitForTimeout(100);
+  assert.equal(await page.evaluate(() => document.querySelector("#incoming .cm-scroller").scrollLeft), 300);
+  assert.equal(await gap(), 0);
+});
+
+await test("the keyboard focus stays on the control that was used", async () => {
+  const focused = () => page.evaluate(() => { const e = document.activeElement; return `${e.closest(".pane-body")?.id}:${e.type ?? e.className}`; });
+  await load(FILE);
+  await accept("incoming", 0).focus();
+  await page.keyboard.press("Space");
+  assert.equal(await focused(), "incoming:checkbox");
+  assert.equal(await accept("incoming", 0).isChecked(), true);
+  await page.keyboard.press("Space");
+  assert.equal(await accept("incoming", 0).isChecked(), false);
+  await accept("current", 0).focus();
+  await page.keyboard.press("Space");
+  await page.locator("#result .cm-merge-label button").first().focus();
+  await page.keyboard.press("Enter");
+  assert.match(await focused(), /^result:cm-content/);
+  assert.equal(await status(), "2 conflicts remaining");
+});
+
+await test("Escape closes the menu", async () => {
+  await page.locator("#menu-button").focus();
+  await page.keyboard.press("Enter");
+  assert.equal(await page.getAttribute("#menu-button", "aria-expanded"), "true");
+  await page.locator("#reset").focus();
+  await page.keyboard.press("Escape");
+  assert.equal(await page.locator("#menu.open").count(), 0);
+  assert.equal(await page.evaluate(() => document.activeElement.id), "menu-button");
+});
+
 await test("no errors on the page", async () => assert.deepEqual(errors, []));
 console.log(`${engine}: ${passed} passed`);
 await browser.close();

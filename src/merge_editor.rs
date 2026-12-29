@@ -52,8 +52,34 @@ enum Request {
     /// Two texts in the IDE's diff viewer (Compare With Base, Incoming ↔ Current).
     #[serde(rename_all = "camelCase")]
     Compare { left: String, right: String, left_label: String, right_label: String, title: String },
+    /// The user changed how the page is laid out.
+    Layout(Layout),
     /// Leave the merge editor for the file's text editor (VS Code's Open File).
     OpenText,
+}
+
+/// How the page is laid out, for every file: the inputs beside the result, and the Base pane.
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+struct Layout {
+    columns: bool,
+    base: bool,
+}
+
+impl Layout {
+    /// In the plugin's private directory, which needs no permission.
+    fn file() -> Result<String, Error> {
+        Ok(format!("{}/layout.json", host::fs::plugin_dir()?))
+    }
+
+    /// The layout last used, or the default one when there is none.
+    fn load() -> Self {
+        let text = Self::file().and_then(|file| host::fs::read_file(&file));
+        text.ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+    }
+
+    fn save(&self) -> Result<(), Error> {
+        host::fs::write_file(&Self::file()?, &serde_json::to_string(self).expect("a layout serializes"))
+    }
 }
 
 /// What the plugin sends to the page. `version` is the [`fingerprint`] of the text the segments
@@ -61,7 +87,7 @@ enum Request {
 #[derive(Serialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 enum Reply<'a> {
-    Load { name: &'a str, version: String, segments: Vec<Segment> },
+    Load { name: &'a str, version: String, layout: Layout, segments: Vec<Segment> },
     Error { message: String },
 }
 
@@ -165,6 +191,13 @@ fn run(path: &str, request: Request) -> Result<(), Error> {
             let diff = ContentDiff { left, right, left_label: Some(left_label), right_label: Some(right_label), title: Some(title) };
             host::open_diff(&diff, Some(file_name(path)))
         }
+        Request::Layout(layout) => {
+            // Not worth interrupting a merge for.
+            if let Err(e) = layout.save() {
+                host::log(LogLevel::Warn, &format!("could not remember the layout: {e:?}"));
+            }
+            Ok(())
+        }
         Request::OpenText => host::open_editor(path, None).and_then(|()| host::close_web_tab(TAB, &key(path))),
     }
 }
@@ -173,7 +206,7 @@ fn run(path: &str, request: Request) -> Result<(), Error> {
 fn load_message(path: &str, text: String) -> Result<String, Error> {
     let name = file_name(path);
     let version = fingerprint(&text);
-    let message = serde_json::to_string(&Reply::Load { name, version, segments: segments(&Text::new(text)) })
+    let message = serde_json::to_string(&Reply::Load { name, version, layout: Layout::load(), segments: segments(&Text::new(text)) })
         .expect("replies serialize");
     if message.len() > MAX_MESSAGE {
         return Err(format!(
@@ -422,6 +455,20 @@ mod tests {
         assert_eq!((diff.left.as_deref(), diff.right.as_deref()), (Some("old\n"), Some("theirs\n")));
         assert_eq!(diff.left_label.as_deref(), Some("Base"));
         assert_eq!(name.as_deref(), Some("a.ts"));
+    }
+
+    #[test]
+    fn remembers_the_layout_for_the_next_file() {
+        // Without any grant for files outside the project.
+        let host = MockHost::install().with_capabilities(&["project.read", "editor.read", "editor.write"]);
+        host.add_file("src/a.ts", TEXT);
+        handle(FILE, r#"{"op":"ready"}"#).unwrap();
+        assert_eq!(last_reply(&host)["layout"], serde_json::json!({ "columns": false, "base": false }));
+        handle(FILE, r#"{"path":"/project/src/a.ts","op":"layout","columns":true,"base":true}"#).unwrap();
+        handle(FILE, r#"{"op":"ready"}"#).unwrap();
+        assert_eq!(last_reply(&host)["layout"], serde_json::json!({ "columns": true, "base": true }));
+        host::fs::write_file(&Layout::file().unwrap(), "broken").unwrap();
+        assert_eq!(Layout::load(), Layout::default());
     }
 
     #[test]

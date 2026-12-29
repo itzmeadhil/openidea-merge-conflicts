@@ -1,7 +1,7 @@
 /** What every pane shares: the look and behaviour of OpenIDEA's own editor, which is
  *  CodeMirror too. The colours are CSS variables, set per theme in web/index.html. */
 import { EditorState } from "@codemirror/state";
-import { EditorView, drawSelection, highlightSpecialChars, keymap } from "@codemirror/view";
+import { EditorView, ViewPlugin, drawSelection, highlightSpecialChars, keymap } from "@codemirror/view";
 import { HighlightStyle, bracketMatching, indentUnit, syntaxHighlighting } from "@codemirror/language";
 import { defaultKeymap } from "@codemirror/commands";
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
@@ -54,6 +54,19 @@ export function indentOf(text) {
   return " ".repeat(Math.min(spaces || 2, 8));
 }
 
+/** The width of the line numbers as `--gutter`: what sticks to the left edge of the text stops there. */
+const gutterWidth = ViewPlugin.fromClass(class {
+  constructor(view) { this.measure(view); }
+  update(u) { if (u.geometryChanged) this.measure(u.view); }
+  measure(view) {
+    view.requestMeasure({
+      key: this,
+      read: () => view.scrollDOM.querySelector(".cm-gutters")?.offsetWidth ?? 0,
+      write: (width) => view.dom.style.setProperty("--gutter", `${width}px`),
+    });
+  }
+});
+
 /** Alt+↑ / Alt+↓ step through the conflicts here instead of moving lines. */
 const keys = defaultKeymap.filter((k) => k.key !== "Alt-ArrowUp" && k.key !== "Alt-ArrowDown");
 
@@ -65,6 +78,7 @@ export const editorBase = (fileName, indent) => [
   EditorState.allowMultipleSelections.of(true),
   highlightSpecialChars(),
   drawSelection(),
+  gutterWidth,
   bracketMatching(),
   highlightSelectionMatches(),
   search({ top: true }),

@@ -20,6 +20,7 @@ let conflicts = [];
 let asked = true; // this page asked for the next load, so it may replace the work done here
 let focused = -1; // the conflict the navigation is on
 let confirmed = false; // the warning about completing has been shown
+let layout = { columns: false, base: false }; // the user's, kept by the plugin
 let result = null; // the Result's EditorView
 let sides = {}; // incoming / base / current: { view, at }; Base only once it is shown
 let current = []; // the conflicts' states, as last drawn
@@ -46,7 +47,7 @@ class Label extends WidgetType {
     if (this.handled) {
       const reset = document.createElement("button");
       Object.assign(reset, { className: "link", type: "button", textContent: "Reset", title: "Undo the choices and edits of this conflict" });
-      reset.onclick = () => choose(conflicts[this.number], [], false);
+      reset.onclick = () => { choose(conflicts[this.number], [], false); result.focus(); };
       e.append(reset);
     }
     return e;
@@ -92,6 +93,10 @@ const navigation = Prec.highest(keymap.of([
 ]));
 
 function load(message) {
+  if (!file && message.layout) {
+    layout = message.layout;
+    showColumns(layout.columns);
+  }
   let number = 0;
   file = {
     name: message.name,
@@ -111,8 +116,9 @@ function load(message) {
   $("toggle-base").title = base ? "Show the common ancestor" : "No base: the conflict markers have no ||||||| section (set merge.conflictStyle to diff3 or zdiff3)";
   for (const id of ["compare-incoming-base", "compare-current-base"]) $(id).disabled = !base;
   document.querySelectorAll(".base-only").forEach((b) => (b.hidden = !base));
-  if (!base) showBase(false);
+  showBase(base && layout.base);
   render();
+  go(1);
 }
 
 function render() {
@@ -215,8 +221,14 @@ function showBase(on) {
   $("toggle-base").textContent = on ? "Hide Base" : "Show Base";
 }
 
+function setLayout(change) {
+  layout = { ...layout, ...change };
+  send({ op: "layout", ...layout });
+}
+
 function toggleBase() {
   showBase(!withBase());
+  setLayout({ base: withBase() });
   if (withBase() && !sides.base) addSide("base");
   drawSides();
   const { scrollTop, scrollLeft } = sides.incoming.view.scrollDOM;
@@ -224,7 +236,12 @@ function toggleBase() {
 }
 
 function toggleLayout() {
-  const columns = document.body.classList.toggle("columns");
+  setLayout({ columns: !layout.columns });
+  showColumns(layout.columns);
+}
+
+function showColumns(columns) {
+  document.body.classList.toggle("columns", columns);
   document.body.classList.toggle("mixed", !columns);
   document.body.style.removeProperty("--result-size");
   $("layout").textContent = columns ? "Mixed Layout" : "Column Layout";
@@ -315,8 +332,18 @@ window.addEventListener("keydown", (e) => {
 });
 
 const menu = $("menu");
-$("menu-button").onclick = (e) => { e.stopPropagation(); menu.classList.toggle("open"); };
-document.addEventListener("click", () => menu.classList.remove("open"));
+const openMenu = (on) => {
+  menu.classList.toggle("open", on);
+  $("menu-button").setAttribute("aria-expanded", on);
+};
+$("menu-button").onclick = (e) => { e.stopPropagation(); openMenu(!menu.classList.contains("open")); };
+document.addEventListener("click", () => openMenu(false));
+menu.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || !menu.classList.contains("open")) return;
+  e.preventDefault();
+  openMenu(false);
+  $("menu-button").focus();
+});
 
 $("status").onclick = () => go(1);
 $("prev").onclick = () => go(-1);

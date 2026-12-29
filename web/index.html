@@ -12,8 +12,10 @@
   :root {
     --incoming: rgba(64, 166, 255, 0.16);
     --incoming-strong: rgba(64, 166, 255, 0.6);
+    --incoming-word: rgba(64, 166, 255, 0.38);
     --current: rgba(64, 200, 174, 0.16);
     --current-strong: rgba(64, 200, 174, 0.6);
+    --current-word: rgba(64, 200, 174, 0.38);
     --base: rgba(128, 128, 128, 0.14);
     --base-strong: rgba(128, 128, 128, 0.55);
     --unresolved: rgba(255, 170, 60, 0.18);
@@ -47,7 +49,7 @@
   html, body { height: 100%; margin: 0; }
   body {
     display: grid;
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
     background: var(--openidea-bg);
     color: var(--openidea-fg);
     font: var(--openidea-font-size, 13px) var(--openidea-font-ui, system-ui, sans-serif);
@@ -79,9 +81,9 @@
   button.link:hover { background: none; text-decoration: underline; }
 
   /* Toolbar and banner */
-  .toolbar { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--openidea-border); }
-  .toolbar .title { font-weight: 600; color: var(--openidea-fg-strong); }
-  .toolbar .status { margin-right: auto; padding-left: 8px; color: var(--openidea-warning); }
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--openidea-border); }
+  .toolbar .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--openidea-fg-strong); }
+  .toolbar .status { margin-right: auto; white-space: nowrap; padding-left: 8px; color: var(--openidea-warning); }
   .toolbar .status.done { color: var(--openidea-success); }
   .menu { position: relative; }
   .menu-items {
@@ -109,10 +111,10 @@
   .splitter:hover { opacity: 1; }
   body.mixed .splitter { cursor: row-resize; }
   body.columns .splitter { cursor: col-resize; }
-  .inputs { display: grid; grid-template-columns: 1fr 1fr; min-height: 0; min-width: 0; }
-  body.with-base .inputs { grid-template-columns: 1fr 1fr 1fr; }
+  .inputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); min-height: 0; min-width: 0; }
+  body.with-base .inputs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   body:not(.with-base) #base-pane { display: none; }
-  .pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+  .pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; container-type: inline-size; }
   .inputs .pane + .pane { border-left: 1px solid var(--openidea-border); }
   .pane-header {
     display: flex; align-items: center; gap: 6px; min-height: 28px;
@@ -155,20 +157,27 @@
   .cm-merge-line { box-shadow: inset 3px 0 var(--strong); }
   .cm-editor .cm-merge-line, .cm-merge-head, .cm-merge-empty, .cm-merge-spacer { background-color: var(--tint); }
   .cm-merge-head, .cm-merge-empty, .cm-merge-spacer { box-shadow: inset 3px 0 var(--strong); }
-  .incoming { --tint: var(--incoming); --strong: var(--incoming-strong); }
-  .current { --tint: var(--current); --strong: var(--current-strong); }
+  .incoming { --tint: var(--incoming); --strong: var(--incoming-strong); --word: var(--incoming-word); }
+  .current { --tint: var(--current); --strong: var(--current-strong); --word: var(--current-word); }
+  .cm-merge-word { background-color: var(--word); border-radius: 2px; }
   .base { --tint: var(--base); --strong: var(--base-strong); }
   .result { --tint: transparent; --strong: var(--current-strong); }
   .unresolved { --tint: var(--unresolved); --strong: var(--unresolved-strong); }
   .cm-merge-spacer { opacity: 0.45; }
-  .cm-merge-head { height: 26px; overflow: hidden; }
+  .cm-merge-head { height: 26px; overflow: clip; } /* not hidden: its row sticks to the pane */
   .cm-merge-handled, .cm-merge-line.handled { filter: saturate(0.55); }
   .cm-merge-line.ignored { text-decoration: line-through; opacity: 0.6; }
   .cm-merge-actions, .cm-merge-label {
     display: flex; align-items: center; gap: 14px; width: max-content; height: 100%; padding: 0 10px;
-    position: sticky; left: 0;
+    position: sticky; left: var(--gutter, 0);
     font: 12px var(--openidea-font-ui, system-ui, sans-serif); color: var(--openidea-fg);
     user-select: none; white-space: nowrap;
+  }
+  /* In a narrow pane: shorter, then scrolled sideways on its own, so that Ignore stays in reach. */
+  .cm-merge-actions { max-width: calc(100cqw - var(--gutter, 0px)); overflow-x: auto; scrollbar-width: none; }
+  @container (max-width: 460px) {
+    .cm-merge-actions { gap: 10px; }
+    .cm-merge-actions .wide { display: none; }
   }
   .cm-merge-actions label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
   .cm-merge-label { height: var(--line); font-size: 11px; color: var(--openidea-fg-muted); --tint: transparent; }
@@ -192,7 +201,7 @@
       <button id="all-current">Accept All Current</button>
       <button id="toggle-base" title="Show the common ancestor (diff3 conflict markers)">Show Base</button>
       <div class="menu" id="menu">
-        <button id="menu-button" title="More actions">More ▾</button>
+        <button id="menu-button" title="More actions" aria-expanded="false">More ▾</button>
         <div class="menu-items">
           <button id="layout">Column Layout</button>
           <hr>

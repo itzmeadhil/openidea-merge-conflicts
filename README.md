@@ -12,8 +12,9 @@ VS Code-style merge conflict resolution.
     the result; *Reset* in the result undoes one conflict, and Undo covers choices as well as typing.
   - *Show Base* adds the common ancestor pane (diff3 / zdiff3 markers); *Compare With Base* and
     *Compare Incoming ↔ Current* open the IDE's diff viewer.
+  - The words that differ between Incoming and Current are marked.
   - *N conflicts remaining* (click it, or Alt+↓ / Alt+↑) goes to the next unhandled conflict;
-    Accept All Incoming / Current; Mixed or Column layout; Reset Result; Reload; Open File.
+    Accept All Incoming / Current; Mixed or Column layout (remembered, like the Base pane); Reset Result; Reload; Open File.
   - *Complete Merge* writes the result into the file; save it, then mark it resolved in the
     Commit window (plugins can't stage files without a high-risk permission, so the plugin
     doesn't ask for one).
