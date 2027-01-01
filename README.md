@@ -32,7 +32,7 @@ Works in any language and any file with Git conflict markers, two-way or diff3
 (`merge.conflictStyle = diff3` / `zdiff3`).
 
 **Use it for Resolve Conflicts** (OpenIDEA with plugin API 1.26): choose *Merge Conflicts* as
-the **Merge editor** in Settings › Version Control. Merge… in the Conflicts dialog and
+the **Merge editor** in Settings › Version Control › Confirmation. Merge… in the Conflicts dialog and
 *Resolve conflicts…* above a conflicted file then open this merge editor instead of the built-in
 one, which stays the default and comes back when the plugin is disabled or uninstalled.
 
