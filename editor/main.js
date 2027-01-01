@@ -5,6 +5,7 @@ import { Decoration, EditorView, WidgetType, highlightActiveLine, highlightActiv
 import { history, historyKeymap, indentWithTab, undoDepth } from "@codemirror/commands";
 import { indentOnInput } from "@codemirror/language";
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
+import { byPane, describe, note, setNote } from "./blame.js";
 import { editorBase, indentOf } from "./setup.js";
 import { choices, initial, lineNumbering, merged, rangeHistory, ranges, startOver, states } from "./result.js";
 import { setSides, sideView, versionOf } from "./sides.js";
@@ -17,6 +18,7 @@ const send = (message) => openidea.postMessage(JSON.stringify({ path, ...message
 /** The file as loaded: { name, version, segments }. */
 let file = null;
 let conflicts = [];
+let blame = null; // { commits, incoming, current }, empty until it comes; asked for at the first click
 let asked = true; // this page asked for the next load, so it may replace the work done here
 let focused = -1; // the conflict the navigation is on
 let confirmed = false; // the warning about completing has been shown
@@ -105,6 +107,7 @@ function load(message) {
   };
   conflicts = file.segments.filter((s) => s.kind === "conflict");
   focused = -1;
+  blame = null;
   hideBanner();
   $("title").textContent = file.name;
   const first = conflicts[0];
@@ -151,7 +154,7 @@ function render() {
 
 function addSide(side) {
   sides[side] = sideView({
-    parent: $(side), side, file, conflicts, indent, choose, extra: navigation,
+    parent: $(side), side, file, conflicts, indent, choose, extra: side === "base" ? navigation : [navigation, note, EditorView.updateListener.of((u) => { if (u.selectionSet || u.focusChanged) showBlame(side); })],
     now: { states: current, base: withBase(), flash: -1 },
   });
   const from = sides[side].view.scrollDOM;
@@ -164,6 +167,18 @@ function addSide(side) {
       if (Math.abs(to.scrollLeft - from.scrollLeft) > 1) to.scrollLeft = from.scrollLeft;
     }
   });
+}
+
+/** Notes who last changed the line the cursor is on, in the pane that has the focus. */
+function showBlame(side) {
+  const { view } = sides[side];
+  if (view.hasFocus && !blame) {
+    blame = {};
+    send({ op: "blame" });
+  }
+  const line = view.state.doc.lineAt(view.state.selection.main.head);
+  const commit = view.hasFocus ? blame.commits?.[blame[side][line.number - 1]] : undefined;
+  view.dispatch({ effects: setNote.of(commit ? { at: line.to, text: describe(commit) } : null) });
 }
 
 function drawSides(flash = -1) {
@@ -368,6 +383,11 @@ openidea.onMessage((raw) => {
   if (message.op === "load") {
     $("complete").disabled = false;
     receive(message);
+  } else if (message.op === "blame") {
+    // For another text, or none was asked for since the file was loaded again: the lines may differ.
+    if (!blame || message.version !== file.version) return;
+    blame = { commits: message.commits, ...byPane(file.segments, message.lines) };
+    for (const side of ["incoming", "current"]) showBlame(side);
   } else if (message.op === "error") {
     asked = false;
     $("complete").disabled = false;

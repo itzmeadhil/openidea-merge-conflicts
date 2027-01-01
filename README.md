@@ -13,6 +13,9 @@ VS Code-style merge conflict resolution.
   - *Show Base* adds the common ancestor pane (diff3 / zdiff3 markers); *Compare With Base* and
     *Compare Incoming ↔ Current* open the IDE's diff viewer.
   - The words that differ between Incoming and Current are marked.
+  - Click a line in Incoming or Current to see who last changed it: *Priya, 3 days ago • feature:
+    raise limit*. Git's blame is for the current branch, so lines that only the incoming one has
+    get no note.
   - *N conflicts remaining* (click it, or Alt+↓ / Alt+↑) goes to the next unhandled conflict;
     Accept All Incoming / Current; Mixed or Column layout (remembered, like the Base pane); Reset Result; Reload; Open File.
   - *Complete Merge* writes the result into the file; save it, then mark it resolved in the
@@ -45,8 +48,9 @@ one, which stays the default and comes back when the plugin is disabled or unins
 | `editor.write` | Replace a conflict block with the side(s) you accept, and write the merge editor's result. |
 | `project.write` | Optional. *Complete Merge* saves the file, as the built-in editor's Apply does. |
 | `vcs.write`    | Optional. *Complete Merge* marks the saved file resolved (Git stages it). |
+| `vcs.read`     | Optional. Note who last changed the line you click in the merge editor. |
 
-Without the optional two, *Complete Merge* writes the result into the open editor; you save it
+Without `project.write` and `vcs.write`, *Complete Merge* writes the result into the open editor; you save it
 and mark it resolved in the Commit window. No network or process access.
 
 ## Develop

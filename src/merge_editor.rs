@@ -5,10 +5,11 @@
 //! (common text and conflict blocks) and sends the merged text back with `complete`.
 //! The plugin keeps no state: everything is derived from the path and the file's current text.
 
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use openidea_plugin::views::WebTab;
-use openidea_plugin::{ContentDiff, Error, LogLevel, NotificationLevel, Project, TextEdit, host};
+use openidea_plugin::{BlameLine, ContentDiff, Error, LogLevel, NotificationLevel, Project, TextEdit, host};
 use serde::{Deserialize, Serialize};
 
 use crate::conflict::{self, Text};
@@ -52,6 +53,8 @@ enum Request {
     /// Two texts in the IDE's diff viewer (Compare With Base, Incoming ↔ Current).
     #[serde(rename_all = "camelCase")]
     Compare { left: String, right: String, left_label: String, right_label: String, title: String },
+    /// Who last changed each line.
+    Blame,
     /// The user changed how the page is laid out.
     Layout(Layout),
     /// Leave the merge editor for the file's text editor (VS Code's Open File).
@@ -88,7 +91,17 @@ impl Layout {
 #[serde(tag = "op", rename_all = "camelCase")]
 enum Reply<'a> {
     Load { name: &'a str, version: String, layout: Layout, segments: Vec<Segment> },
+    /// The commit of each line of the file (markers included), as an index into `commits`.
+    Blame { version: String, commits: Vec<Commit>, lines: Vec<Option<usize>> },
     Error { message: String },
+}
+
+/// A commit as the page shows it. `date` is in Unix seconds.
+#[derive(Serialize)]
+struct Commit {
+    author: String,
+    date: i64,
+    title: String,
 }
 
 /// Splits a text into common runs and conflict blocks. Marker lines are dropped, so
@@ -186,6 +199,17 @@ fn run(path: &str, request: Request) -> Result<(), Error> {
             post(path, &load_message(path, read(&project, &relative)?)?);
             Ok(())
         }
+        Request::Blame => {
+            let (project, relative) = project_file(path)?;
+            let version = fingerprint(&read(&project, &relative)?);
+            // Without the grant, or outside Git, there is nothing to show; no reason for a banner.
+            let lines = project.vcs_blame(&relative).unwrap_or_else(|e| {
+                host::log(LogLevel::Debug, &format!("no blame for {relative}: {e:?}"));
+                Vec::new()
+            });
+            post(path, &serde_json::to_string(&blame(version, lines)).expect("replies serialize"));
+            Ok(())
+        }
         Request::Complete { version, text } => complete(path, &version, &text),
         Request::Compare { left, right, left_label, right_label, title } => {
             let diff = ContentDiff { left, right, left_label: Some(left_label), right_label: Some(right_label), title: Some(title) };
@@ -200,6 +224,23 @@ fn run(path: &str, request: Request) -> Result<(), Error> {
         }
         Request::OpenText => host::open_editor(path, None).and_then(|()| host::close_web_tab(TAB, &key(path))),
     }
+}
+
+/// The `blame` message. Lines that aren't committed have a commit id of zeros, and get none.
+fn blame(version: String, blamed: Vec<BlameLine>) -> Reply<'static> {
+    let mut commits = Vec::new();
+    let mut known = HashMap::new();
+    let lines = blamed.into_iter().map(|line| {
+        if line.commit.bytes().all(|b| b == b'0') {
+            return None;
+        }
+        Some(*known.entry(line.commit).or_insert_with(|| {
+            commits.push(Commit { author: line.author, date: line.date, title: line.summary });
+            commits.len() - 1
+        }))
+    });
+    let lines = lines.collect();
+    Reply::Blame { version, commits, lines }
 }
 
 /// The `load` message for a file's text, unless the host would refuse it for its size.
@@ -469,6 +510,35 @@ mod tests {
         assert_eq!(last_reply(&host)["layout"], serde_json::json!({ "columns": true, "base": true }));
         host::fs::write_file(&Layout::file().unwrap(), "broken").unwrap();
         assert_eq!(Layout::load(), Layout::default());
+    }
+
+    #[test]
+    fn says_who_last_changed_each_line() {
+        let line = |line, commit: &str, author: &str| BlameLine {
+            line,
+            commit: commit.into(),
+            author: author.into(),
+            date: 1_700_000_000,
+            summary: format!("{author}'s change"),
+        };
+        let none = "0".repeat(40);
+        let blamed = vec![line(0, "a1", "Sam"), line(1, &none, "Not Committed Yet"), line(2, "b2", "Priya"), line(3, "a1", "Sam")];
+        let host = MockHost::install().with_capabilities(&["project.read", "vcs.read"]);
+        host.add_file("src/a.ts", TEXT);
+        host.set_vcs_reads(Vec::new(), "src/a.ts", blamed, None);
+        handle(FILE, r#"{"op":"blame"}"#).unwrap();
+        let reply = last_reply(&host);
+        assert_eq!((&reply["op"], &reply["version"]), (&"blame".into(), &fingerprint(TEXT).into()));
+        assert_eq!(reply["lines"], serde_json::json!([0, null, 1, 0]));
+        assert_eq!(reply["commits"][1], serde_json::json!({ "author": "Priya", "date": 1_700_000_000, "title": "Priya's change" }));
+    }
+
+    #[test]
+    fn without_vcs_read_there_is_no_blame_and_no_error() {
+        let host = MockHost::install().with_capabilities(&["project.read"]);
+        host.add_file("src/a.ts", TEXT);
+        handle(FILE, r#"{"op":"blame"}"#).unwrap();
+        assert_eq!(last_reply(&host)["lines"], serde_json::json!([]));
     }
 
     #[test]

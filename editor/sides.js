@@ -12,7 +12,7 @@ const LINE = 22; // px, --line in index.html
 /** { states, base, flash }: the conflicts' states, whether Base shows, the conflict to flash. */
 export const setSides = StateEffect.define();
 
-const linesIn = (text) => (text ? text.split("\n").length - (text.endsWith("\n") ? 1 : 0) : 0);
+export const linesIn = (text) => (text ? text.split("\n").length - (text.endsWith("\n") ? 1 : 0) : 0);
 const rows = (c, base) => Math.max(1, linesIn(c.incoming), linesIn(c.current), base ? linesIn(c.base) : 0);
 
 /** Where the two sides of a conflict differ, in words. None for sides with little in common: marking

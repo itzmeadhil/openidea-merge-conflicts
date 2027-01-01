@@ -295,6 +295,39 @@ await test("marks the words that differ between the sides", async () => {
   assert.equal(await marked("incoming"), "");
 });
 
+await test("notes who last changed the line that is clicked", async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const note = async (pane) => {
+    await page.waitForTimeout(50); // the editor reports a lost focus a little later
+    return page.locator(`#${pane} .cm-merge-blame`).evaluateAll((all) => all.map((e) => `${e.closest(".cm-line").firstChild.textContent}| ${e.textContent}`));
+  };
+  const click = (pane, t) => page.locator(`#${pane} .cm-line`, { hasText: t }).first().click();
+  await load([text("top\n"), conflict("mine\n", "theirs\n", "old\n"), text("end\n")], "a.txt");
+  await page.evaluate(() => (sent.length = 0));
+  await click("current", /^mine$/);
+  await click("current", /^top$/);
+  assert.deepEqual(await page.evaluate(() => sent.map((m) => m.op)), ["blame"], "asked for once, at the first click");
+  const reply = (version) => page.evaluate((m) => reply(m), {
+    op: "blame", version, lines: [0, null, 1, null, null, null, 0, null, 2],
+    commits: [{ author: "Priya", date: now - 3 * 86_400 - 60, title: "feature: raise limit" }, { author: "Sam", date: now - 20, title: "t".repeat(80) }, { author: "Ana", date: now - 800 * 86_400, title: "" }],
+  });
+  await reply("other");
+  assert.deepEqual(await note("current"), []);
+  await reply("7");
+  assert.deepEqual(await note("current"), ["top| Priya, 3 days ago • feature: raise limit"]);
+  await click("current", /^mine$/);
+  assert.deepEqual(await note("current"), [`mine| Sam, just now • ${"t".repeat(49)}…`]);
+  // One note, in the pane with the focus.
+  await click("incoming", /^end$/);
+  assert.deepEqual(await note("current"), []);
+  assert.deepEqual(await note("incoming"), ["end| Ana, 2 years ago"]);
+  // HEAD's blame says nothing about the other side, even where a line matched.
+  await click("incoming", /^theirs$/);
+  assert.deepEqual(await note("incoming"), []);
+  await page.locator("#result .cm-content").focus();
+  assert.deepEqual(await note("incoming"), []);
+});
+
 await test("opens at the first conflict", async () => {
   await load([text("line\n".repeat(3000)), conflict("m\n", "t\n"), text("line\n".repeat(3000)), conflict("n\n", "u\n")]);
   await page.waitForTimeout(200);

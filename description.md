@@ -20,6 +20,7 @@ Click **Resolve in Merge Editor** above the first conflict in a file, or right-c
 
 - Accept either side, both in the order you choose, or type the result yourself. Undo covers all of it.
 - The words that differ between the two sides are marked.
+- Click a line to see who last changed it, when and in which commit (with the optional permission `vcs.read`; not yet for lines that only the incoming branch has).
 - Syntax highlighting, find, and quick steps between conflicts (Alt+↓ / Alt+↑).
 - The common ancestor in its own pane, when Git writes it (`merge.conflictStyle` set to `diff3` or `zdiff3`).
 - Accept Current, Incoming or Both, and Compare, above every conflict in the text editor.
